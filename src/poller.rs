@@ -942,8 +942,15 @@ fn read_slot(
 
 /// Spawn the polling thread. Returns immediately; results arrive on `evt_tx` and `wake` is called
 /// after every event so the UI (even a hidden one in the tray) reacts immediately instead of
-/// polling for results on a timer.
-pub fn spawn<F: Fn() + Send + 'static>(cmd_rx: Receiver<PollCommand>, evt_tx: Sender<PollEvent>, wake: F) {
+/// polling for results on a timer. While waiting for the next poll the thread also calls `trim`
+/// every couple of seconds (it only actually trims when the app is hidden/minimized), which keeps
+/// the working set of the tray-resident app near zero.
+pub fn spawn<F: Fn() + Send + 'static, T: Fn() + Send + 'static>(
+    cmd_rx: Receiver<PollCommand>,
+    evt_tx: Sender<PollEvent>,
+    wake: F,
+    trim: T,
+) {
     thread::Builder::new()
         .name("battery-poller".into())
         .spawn(move || {
@@ -953,6 +960,7 @@ pub fn spawn<F: Fn() + Send + 'static>(cmd_rx: Receiver<PollCommand>, evt_tx: Se
             // Give the UI a moment to deliver the saved device list (SetWanted) before the first scan,
             // so tracked devices are actually polled in it.
             let mut next_at = Instant::now() + Duration::from_millis(120);
+            const TRIM_TICK: Duration = Duration::from_secs(2);
 
             loop {
                 if Instant::now() >= next_at {
@@ -965,7 +973,7 @@ pub fn spawn<F: Fn() + Send + 'static>(cmd_rx: Receiver<PollCommand>, evt_tx: Se
                 }
 
                 let wait = next_at.saturating_duration_since(Instant::now());
-                match cmd_rx.recv_timeout(wait) {
+                match cmd_rx.recv_timeout(wait.min(TRIM_TICK)) {
                     Ok(PollCommand::SetWanted(list)) => {
                         wanted = list.into_iter().map(|w| (w.id, w.profile)).collect();
                         next_at = Instant::now();
@@ -982,7 +990,12 @@ pub fn spawn<F: Fn() + Send + 'static>(cmd_rx: Receiver<PollCommand>, evt_tx: Se
                         interval = Duration::from_secs(sec.max(5));
                         next_at = Instant::now(); // apply the new interval with an immediate scan
                     }
-                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Timeout) => {
+                        // The recv timed out on the trim tick (not on the next poll): trim if hidden.
+                        if Instant::now() < next_at {
+                            trim();
+                        }
+                    }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
             }

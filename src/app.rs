@@ -189,6 +189,8 @@ pub struct BatteryHubApp {
     waker: Arc<dyn Fn() + Send + Sync>,
     /// True while the window is hidden in the tray / minimized so no UI frames are scheduled.
     window_hidden: bool,
+    /// Shared with the poller thread: when set, it trims our working set every 2 seconds.
+    hidden_flag: Arc<AtomicBool>,
     /// egui input time of the last pass and our animation clock (advanced only while focused).
     last_ui_time: f32,
     anim_time: f32,
@@ -513,9 +515,20 @@ impl BatteryHubApp {
             let ctx = cc.egui_ctx.clone();
             Arc::new(move || ctx.request_repaint())
         };
+        let hidden_flag = Arc::new(AtomicBool::new(false));
         {
             let ctx = cc.egui_ctx.clone();
-            crate::poller::spawn(cmd_rx, evt_tx.clone(), move || ctx.request_repaint());
+            let flag = hidden_flag.clone();
+            crate::poller::spawn(
+                cmd_rx,
+                evt_tx.clone(),
+                move || ctx.request_repaint(),
+                move || {
+                    if flag.load(Ordering::Relaxed) {
+                        trim_working_set();
+                    }
+                },
+            );
         }
 
         let wanted: Vec<WantedDevice> = state
@@ -541,6 +554,7 @@ impl BatteryHubApp {
             tray_tx: None,
             waker,
             window_hidden: false,
+            hidden_flag,
             last_ui_time: 0.0,
             anim_time: 0.0,
             tray_failed: false,
@@ -785,6 +799,7 @@ impl BatteryHubApp {
         }
         if self.tray.is_some() {
             self.window_hidden = true;
+            self.hidden_flag.store(true, Ordering::Relaxed);
             self.hidden_once = true;
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
@@ -797,6 +812,7 @@ impl BatteryHubApp {
         } else {
             // No tray icon to come back from: at least minimize to the taskbar.
             self.window_hidden = true;
+            self.hidden_flag.store(true, Ordering::Relaxed);
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
             trim_working_set();
             self.push_log("Свёрнуто".into());
@@ -816,6 +832,7 @@ impl BatteryHubApp {
 
     fn show_window(&mut self, ctx: &egui::Context) {
         self.window_hidden = false;
+        self.hidden_flag.store(false, Ordering::Relaxed);
         self.hidden_once = true;
         self.start_hidden = false;
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
@@ -1259,11 +1276,6 @@ impl BatteryHubApp {
         if changed {
             self.update_tray();
             self.save();
-        }
-        if self.window_hidden {
-            // Release the pages touched while processing the poll so a tray-resident app keeps a
-            // tiny working set.
-            trim_working_set();
         }
     }
 
@@ -3592,6 +3604,7 @@ impl BatteryHubApp {
             if self.tray.is_some() {
                 self.hidden_once = true;
                 self.window_hidden = true;
+                self.hidden_flag.store(true, Ordering::Relaxed);
                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
                 native_hide_main_window();
                 trim_working_set();
@@ -3606,6 +3619,11 @@ impl BatteryHubApp {
                 self.wizard_auto_pending = None;
                 self.open_wizard(&id);
             }
+        }
+        if self.hidden_flag.load(Ordering::Relaxed) {
+            // Release the pages touched during this background pass; the poller thread repeats
+            // this every couple of seconds while hidden.
+            trim_working_set();
         }
     }
 
@@ -3627,6 +3645,7 @@ impl BatteryHubApp {
         if focused_opt == Some(true) && !minimized_now {
             self.window_hidden = false;
         }
+        self.hidden_flag.store(self.window_hidden || minimized_now, Ordering::Relaxed);
         if focused && !minimized_now && !occluded_now && !settings.reduce_motion {
             self.anim_time += frame_dt;
         }
@@ -3864,6 +3883,7 @@ mod ui_tests {
                 tray_tx: None,
                 waker,
                 window_hidden: false,
+                hidden_flag: Arc::new(AtomicBool::new(false)),
                 last_ui_time: 0.0,
                 anim_time: 0.0,
                 tray_failed: true,
