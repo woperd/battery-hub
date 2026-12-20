@@ -3756,7 +3756,10 @@ impl BatteryHubApp {
         if let Some(path) = self.screenshot.clone() {
             let wizard_mode = std::env::var("BH_WIZARD_ID").is_ok();
             let target_frame = if wizard_mode { 460 } else if self.auto_add && !self.demo { 260 } else { 60 };
-            if !self.screenshot_sent && self.frame_count >= target_frame {
+            // A real (non-demo) screenshot waits until the first poll has finished, otherwise it
+            // could catch the app mid-scan without the device's reading/online state.
+            let ready = self.demo || wizard_mode || self.last_scan_at.is_some();
+            if !self.screenshot_sent && self.frame_count >= target_frame && ready {
                 self.screenshot_sent = true;
                 let done = self.screenshot_done.clone();
                 let ctx_cb = ctx.clone();
