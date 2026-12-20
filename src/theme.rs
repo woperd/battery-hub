@@ -1,12 +1,14 @@
-//! Visual theme: the "Aurora Glass" design system — dark/light, accent colours, background scenes
-//! (Nebula, Aurora, Sunset, Ocean, Minimal), optional glass panels and animated backgrounds.
+//! Visual theme: two design systems sharing one engine — the iOS 27 "Liquid Glass" look (default:
+//! floating translucent capsules, concentric corners, soft depth) and the classic "Aurora Glass"
+//! look. Dark/light, accent colours, background scenes (Liquid, Nebula, Aurora, Sunset, Ocean,
+//! Minimal, Mono), optional glass panels and animated backgrounds.
 //! Everything colour- or typography-related lives here, so the look can be restyled in one file.
 #![allow(dead_code)]
 
-use crate::model::{Accent, AnimSpeed, Background, Settings, ThemePref};
+use crate::model::{Accent, AnimSpeed, Background, Settings, ThemePref, UiStyle};
 use eframe::egui::{
     self, pos2, vec2, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Stroke,
-    TextStyle, Theme, ThemePreference, Visuals,
+    TextStyle, Theme, ThemePreference, Vec2, Visuals,
 };
 use std::sync::Arc;
 
@@ -48,8 +50,15 @@ fn lighten(c: Color32, dark: bool, k: f32) -> Color32 {
 pub struct Palette {
     pub dark: bool,
     pub glass: bool,
+    pub style: UiStyle,
+    /// True for the iOS 27 Liquid Glass style (glassy sheen, shadows, capsule geometry).
+    pub is_ios: bool,
     pub accent_kind: Accent,
     pub bg_kind: Background,
+    /// Concentric corner radii of the active style (outer panels → cards → nested wells).
+    pub radius_panel: u8,
+    pub radius_card: u8,
+    pub radius_nested: u8,
     pub bg_base: Color32,
     pub glow_blue: Color32,
     pub glow_indigo: Color32,
@@ -103,6 +112,50 @@ fn accent_colors(a: Accent, dark: bool) -> (Color32, Color32, Color32) {
         (Accent::White, false) => (rgb(38, 40, 46), rgb(92, 96, 108), rgb(48, 52, 62)),
         (Accent::Black, true) => (rgb(232, 234, 244), rgb(170, 174, 190), rgb(220, 224, 236)),
         (Accent::Black, false) => (rgb(14, 14, 18), rgb(52, 52, 60), rgb(24, 24, 28)),
+    }
+}
+
+/// iOS 27 system-style colours of an accent choice: (primary, secondary, charging).
+fn ios_accent_colors(a: Accent, dark: bool) -> (Color32, Color32, Color32) {
+    match (a, dark) {
+        (Accent::Aurora, true) => (rgb(122, 162, 255), rgb(167, 139, 250), rgb(100, 210, 255)),
+        (Accent::Aurora, false) => (rgb(0, 102, 214), rgb(88, 86, 214), rgb(0, 145, 210)),
+        (Accent::Ocean, true) => (rgb(100, 210, 255), rgb(10, 132, 255), rgb(90, 200, 250)),
+        (Accent::Ocean, false) => (rgb(0, 112, 192), rgb(38, 150, 220), rgb(0, 130, 200)),
+        (Accent::Emerald, true) => (rgb(92, 224, 168), rgb(48, 209, 88), rgb(48, 209, 88)),
+        (Accent::Emerald, false) => (rgb(10, 132, 92), rgb(30, 170, 100), rgb(12, 140, 104)),
+        (Accent::Sunset, true) => (rgb(255, 176, 110), rgb(255, 138, 76), rgb(255, 190, 120)),
+        (Accent::Sunset, false) => (rgb(214, 92, 28), rgb(236, 124, 40), rgb(214, 92, 40)),
+        (Accent::Rose, true) => (rgb(255, 150, 200), rgb(255, 100, 160), rgb(255, 160, 210)),
+        (Accent::Rose, false) => (rgb(206, 52, 120), rgb(230, 70, 140), rgb(206, 52, 132)),
+        (Accent::Mono, true) => (rgb(228, 232, 246), rgb(180, 188, 208), rgb(200, 210, 228)),
+        (Accent::Mono, false) => (rgb(58, 64, 86), rgb(84, 92, 120), rgb(72, 80, 108)),
+        (Accent::White, true) => (rgb(250, 250, 253), rgb(214, 218, 230), rgb(240, 242, 248)),
+        (Accent::White, false) => (rgb(38, 40, 46), rgb(92, 96, 108), rgb(48, 52, 62)),
+        (Accent::Black, true) => (rgb(232, 234, 244), rgb(170, 174, 190), rgb(220, 224, 236)),
+        (Accent::Black, false) => (rgb(14, 14, 18), rgb(52, 52, 60), rgb(24, 24, 28)),
+    }
+}
+
+/// Gradient stops and text colour of filled primary buttons in the iOS 27 style.
+fn ios_primary_colors(accent: Accent, dark: bool) -> (Color32, Color32, Color32) {
+    match (accent, dark) {
+        (Accent::Aurora, true) => (rgb(78, 150, 255), rgb(14, 104, 236), rgb(255, 255, 255)),
+        (Accent::Aurora, false) => (rgb(64, 150, 255), rgb(10, 108, 240), rgb(255, 255, 255)),
+        (Accent::Ocean, true) => (rgb(70, 185, 245), rgb(10, 118, 226), rgb(255, 255, 255)),
+        (Accent::Ocean, false) => (rgb(58, 176, 240), rgb(0, 118, 214), rgb(255, 255, 255)),
+        (Accent::Emerald, true) => (rgb(58, 202, 136), rgb(10, 148, 98), rgb(255, 255, 255)),
+        (Accent::Emerald, false) => (rgb(48, 192, 124), rgb(8, 138, 92), rgb(255, 255, 255)),
+        (Accent::Sunset, true) => (rgb(255, 158, 90), rgb(228, 92, 42), rgb(255, 255, 255)),
+        (Accent::Sunset, false) => (rgb(250, 144, 72), rgb(218, 86, 34), rgb(255, 255, 255)),
+        (Accent::Rose, true) => (rgb(255, 118, 174), rgb(218, 52, 118), rgb(255, 255, 255)),
+        (Accent::Rose, false) => (rgb(250, 100, 160), rgb(210, 48, 112), rgb(255, 255, 255)),
+        (Accent::Mono, true) => (rgb(112, 114, 126), rgb(58, 60, 70), rgb(255, 255, 255)),
+        (Accent::Mono, false) => (rgb(96, 98, 110), rgb(46, 48, 56), rgb(255, 255, 255)),
+        (Accent::White, true) => (rgb(255, 255, 255), rgb(212, 216, 228), rgb(12, 13, 18)),
+        (Accent::White, false) => (rgb(255, 255, 255), rgb(224, 226, 234), rgb(24, 24, 30)),
+        (Accent::Black, true) => (rgb(54, 55, 64), rgb(16, 17, 22), rgb(244, 246, 252)),
+        (Accent::Black, false) => (rgb(44, 44, 52), rgb(10, 10, 14), rgb(250, 250, 252)),
     }
 }
 
@@ -164,8 +217,8 @@ pub struct SceneColors {
     pub waves: [Color32; 3],
 }
 
-pub fn scene_colors(scene: Background, dark: bool, accent: Accent) -> SceneColors {
-    let (ac, acb, _) = accent_colors(accent, dark);
+pub fn scene_colors(style: UiStyle, scene: Background, dark: bool, accent: Accent) -> SceneColors {
+    let (ac, acb, _) = if style == UiStyle::Ios27 { ios_accent_colors(accent, dark) } else { accent_colors(accent, dark) };
     let white = rgb(255, 255, 255);
     let black = rgb(0, 0, 0);
     // Black-and-white accents make every scene fully neutral (no navy/blue tint left in the base).
@@ -175,6 +228,37 @@ pub fn scene_colors(scene: Background, dark: bool, accent: Accent) -> SceneColor
     let lighten = |c: Color32, k: f32| if dark { c } else { mix(c, white, k) };
     let tri = [acb, mix(ac, acb, 0.5), ac];
     match scene {
+        Background::Liquid => {
+            // iOS 27 wallpaper: deep colour field with large soft blobs in the accent colours and
+            // a warm complementary cloud (in light mode — pastel clouds on a milky base).
+            if dark {
+                let base = if neutral { rgb(6, 6, 8) } else { rgb(5, 6, 13) };
+                let bottom = if neutral { rgb(14, 14, 18) } else { rgb(10, 11, 24) };
+                let glows = if neutral {
+                    [rgb(150, 154, 170), rgb(96, 100, 118), rgb(70, 72, 86)]
+                } else {
+                    [
+                        mix(acb, rgb(88, 101, 242), 0.35),
+                        ac,
+                        mix(acb, rgb(255, 110, 180), 0.38),
+                    ]
+                };
+                SceneColors { base, top: base, bottom, glows, ribbons: glows, waves: glows }
+            } else {
+                let top = if neutral { rgb(248, 248, 250) } else { rgb(246, 247, 253) };
+                let bottom = if neutral { rgb(232, 233, 238) } else { rgb(235, 239, 250) };
+                let glows = if neutral {
+                    [rgb(196, 198, 206), rgb(166, 169, 180), rgb(214, 216, 224)]
+                } else {
+                    [
+                        mix(acb, white, 0.42),
+                        mix(ac, white, 0.46),
+                        mix(mix(acb, rgb(255, 120, 185), 0.38), white, 0.40),
+                    ]
+                };
+                SceneColors { base: top, top, bottom, glows, ribbons: glows, waves: glows }
+            }
+        }
         Background::Nebula => {
             let base = if neutral {
                 if dark { rgb(8, 8, 10) } else { rgb(246, 246, 248) }
@@ -269,15 +353,186 @@ pub fn scene_colors(scene: Background, dark: bool, accent: Accent) -> SceneColor
     }
 }
 
-/// Default palette (Aurora accent, Nebula background, glass on) — used by the tray icons.
+/// Default palette (iOS 27 style, Aurora accent, Liquid background, glass on).
 pub fn palette(dark: bool) -> Palette {
-    palette_for(dark, Accent::Aurora, Background::Nebula, true)
+    palette_for(UiStyle::Ios27, dark, Accent::Aurora, Background::Liquid, true)
 }
 
-pub fn palette_for(dark: bool, accent: Accent, bg: Background, glass: bool) -> Palette {
+pub fn palette_for(style: UiStyle, dark: bool, accent: Accent, bg: Background, glass: bool) -> Palette {
+    if style == UiStyle::Ios27 {
+        return ios_palette(dark, accent, bg, glass);
+    }
+    aurora_palette(dark, accent, bg, glass)
+}
+
+/// iOS 27 "Liquid Glass" palette: smoked/milky translucent glass with bright specular rims,
+/// saturated iOS system accents, soft status colours and generous concentric corner radii.
+fn ios_palette(dark: bool, accent: Accent, bg: Background, glass: bool) -> Palette {
+    let (ac, acb, charging) = ios_accent_colors(accent, dark);
+    let (primary_a, primary_b, on_primary) = ios_primary_colors(accent, dark);
+    let sc = scene_colors(UiStyle::Ios27, bg, dark, accent);
+    let white = rgb(255, 255, 255);
+    let achromatic = matches!(accent, Accent::Mono | Accent::White | Accent::Black);
+    let (good, warn, bad) = if achromatic {
+        if dark {
+            (rgb(198, 202, 212), rgb(234, 236, 242), white)
+        } else {
+            (rgb(84, 88, 100), rgb(52, 54, 62), rgb(12, 12, 16))
+        }
+    } else if dark {
+        (rgb(48, 209, 88), rgb(255, 214, 10), rgb(255, 69, 58))
+    } else {
+        (rgb(48, 199, 89), rgb(255, 159, 10), rgb(255, 59, 48))
+    };
+    if dark {
+        let text = rgb(245, 245, 247);
+        let text_secondary = if achromatic { rgb(184, 188, 200) } else { rgb(166, 168, 186) };
+        let text_muted = if achromatic { rgb(130, 134, 148) } else { rgb(122, 124, 144) };
+        let (panel_fill, panel_stroke, panel_hi_fill, nested_fill, nested_stroke, btn_fill, btn_hover, btn_stroke, popup_bg) = if glass {
+            (
+                rgba(255, 255, 255, 22),
+                rgba(255, 255, 255, 62),
+                rgba(255, 255, 255, 30),
+                rgba(8, 10, 18, 86),
+                rgba(255, 255, 255, 34),
+                rgba(255, 255, 255, 18),
+                rgba(255, 255, 255, 36),
+                rgba(255, 255, 255, 54),
+                with_alpha(mix(rgb(18, 20, 30), acb, 0.12), 228),
+            )
+        } else {
+            (
+                rgb(22, 23, 28),
+                rgb(66, 68, 78),
+                rgb(30, 31, 38),
+                rgb(14, 15, 19),
+                rgb(54, 56, 64),
+                rgb(34, 35, 42),
+                rgb(48, 50, 60),
+                rgb(80, 82, 94),
+                rgb(22, 23, 28),
+            )
+        };
+        Palette {
+            dark: true,
+            glass,
+            style: UiStyle::Ios27,
+            is_ios: true,
+            accent_kind: accent,
+            bg_kind: bg,
+            radius_panel: 28,
+            radius_card: 26,
+            radius_nested: 18,
+            bg_base: sc.base,
+            glow_blue: sc.glows[0],
+            glow_indigo: sc.glows[1],
+            glow_purple: sc.glows[2],
+            panel_fill,
+            panel_stroke,
+            panel_hi_fill,
+            nested_fill,
+            nested_stroke,
+            text,
+            text_secondary,
+            text_muted,
+            accent: ac,
+            accent_blue: acb,
+            accent_soft: with_alpha(ac, 46),
+            accent_soft_hover: with_alpha(ac, 78),
+            primary_a,
+            primary_b,
+            on_primary,
+            btn_fill,
+            btn_hover,
+            btn_stroke,
+            good,
+            warn,
+            bad,
+            charging,
+            ring_track: rgba(255, 255, 255, 44),
+            spark: acb,
+            dot: rgba(255, 255, 255, 96),
+            popup_bg,
+            hover_overlay: with_alpha(ac, 22),
+        }
+    } else {
+        let text = rgb(28, 28, 30);
+        let text_secondary = if achromatic { rgb(94, 96, 106) } else { rgb(98, 98, 108) };
+        let text_muted = if achromatic { rgb(132, 134, 146) } else { rgb(140, 140, 150) };
+        let (panel_fill, panel_stroke, panel_hi_fill, nested_fill, nested_stroke, btn_fill, btn_hover, btn_stroke, popup_bg) = if glass {
+            (
+                rgba(255, 255, 255, 150),
+                rgba(255, 255, 255, 230),
+                rgba(255, 255, 255, 190),
+                rgba(255, 255, 255, 122),
+                rgba(60, 60, 67, 28),
+                rgba(255, 255, 255, 160),
+                rgba(255, 255, 255, 232),
+                rgba(60, 60, 67, 36),
+                with_alpha(rgb(250, 250, 253), 238),
+            )
+        } else {
+            (
+                rgb(255, 255, 255),
+                rgb(214, 215, 222),
+                rgb(250, 250, 252),
+                rgb(242, 242, 246),
+                rgb(212, 213, 220),
+                rgb(242, 242, 247),
+                rgb(232, 232, 238),
+                rgb(204, 205, 212),
+                rgb(248, 248, 250),
+            )
+        };
+        Palette {
+            dark: false,
+            glass,
+            style: UiStyle::Ios27,
+            is_ios: true,
+            accent_kind: accent,
+            bg_kind: bg,
+            radius_panel: 28,
+            radius_card: 26,
+            radius_nested: 18,
+            bg_base: sc.base,
+            glow_blue: sc.glows[0],
+            glow_indigo: sc.glows[1],
+            glow_purple: sc.glows[2],
+            panel_fill,
+            panel_stroke,
+            panel_hi_fill,
+            nested_fill,
+            nested_stroke,
+            text,
+            text_secondary,
+            text_muted,
+            accent: ac,
+            accent_blue: acb,
+            accent_soft: with_alpha(ac, 38),
+            accent_soft_hover: with_alpha(ac, 64),
+            primary_a,
+            primary_b,
+            on_primary,
+            btn_fill,
+            btn_hover,
+            btn_stroke,
+            good,
+            warn,
+            bad,
+            charging,
+            ring_track: rgba(60, 60, 67, 38),
+            spark: acb,
+            dot: rgba(60, 70, 120, 70),
+            popup_bg,
+            hover_overlay: with_alpha(ac, 20),
+        }
+    }
+}
+
+fn aurora_palette(dark: bool, accent: Accent, bg: Background, glass: bool) -> Palette {
     let (ac, acb, charging) = accent_colors(accent, dark);
     let (primary_a, primary_b, on_primary) = primary_colors(accent, dark, ac, acb);
-    let sc = scene_colors(bg, dark, accent);
+    let sc = scene_colors(UiStyle::Aurora, bg, dark, accent);
     let white = rgb(255, 255, 255);
     // Black-and-white accents (Моно / Белый / Чёрный) keep the whole interface monochrome: neutral
     // surfaces, neutral text and neutral status colours (no green/amber/red leftovers).
@@ -326,8 +581,13 @@ pub fn palette_for(dark: bool, accent: Accent, bg: Background, glass: bool) -> P
         Palette {
             dark: true,
             glass,
+            style: UiStyle::Aurora,
+            is_ios: false,
             accent_kind: accent,
             bg_kind: bg,
+            radius_panel: 18,
+            radius_card: 18,
+            radius_nested: 14,
             bg_base: sc.base,
             glow_blue: sc.glows[0],
             glow_indigo: sc.glows[1],
@@ -392,8 +652,13 @@ pub fn palette_for(dark: bool, accent: Accent, bg: Background, glass: bool) -> P
         Palette {
             dark: false,
             glass,
+            style: UiStyle::Aurora,
+            is_ios: false,
             accent_kind: accent,
             bg_kind: bg,
+            radius_panel: 18,
+            radius_card: 18,
+            radius_nested: 14,
             bg_base: sc.base,
             glow_blue: sc.glows[0],
             glow_indigo: sc.glows[1],
@@ -588,8 +853,8 @@ pub fn apply(ctx: &Context, settings: &Settings) {
     };
     ctx.set_theme(pref);
 
-    let dark = palette_for(true, settings.accent, settings.background, settings.glass);
-    let light = palette_for(false, settings.accent, settings.background, settings.glass);
+    let dark = palette_for(settings.style, true, settings.accent, settings.background, settings.glass);
+    let light = palette_for(settings.style, false, settings.accent, settings.background, settings.glass);
     ctx.set_visuals_of(Theme::Dark, visuals_from(&dark));
     ctx.set_visuals_of(Theme::Light, visuals_from(&light));
 
@@ -620,10 +885,19 @@ fn visuals_from(p: &Palette) -> Visuals {
     v.panel_fill = Color32::TRANSPARENT;
     v.window_fill = p.popup_bg;
     v.window_stroke = Stroke::new(1.0, p.panel_stroke);
-    v.window_corner_radius = CornerRadius::same(18);
-    v.window_shadow = egui::epaint::Shadow { offset: [0, 10], blur: 36, spread: 0, color: Color32::from_black_alpha(if p.dark { 120 } else { 40 }) };
+    v.window_corner_radius = CornerRadius::same(p.radius_panel);
+    v.window_shadow = egui::epaint::Shadow {
+        offset: [0, if p.is_ios { 18 } else { 10 }],
+        blur: if p.is_ios { 54 } else { 36 },
+        spread: 0,
+        color: if p.is_ios {
+            Color32::from_black_alpha(if p.dark { 130 } else { 58 })
+        } else {
+            Color32::from_black_alpha(if p.dark { 120 } else { 40 })
+        },
+    };
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 26, spread: 0, color: Color32::from_black_alpha(if p.dark { 120 } else { 40 }) };
-    v.menu_corner_radius = CornerRadius::same(14);
+    v.menu_corner_radius = CornerRadius::same(if p.is_ios { 16 } else { 14 });
     v.extreme_bg_color = p.nested_fill;
     v.faint_bg_color = p.panel_fill;
     v.selection.bg_fill = p.accent_soft_hover;
@@ -638,7 +912,7 @@ fn visuals_from(p: &Palette) -> Visuals {
         v.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text);
     }
 
-    let radius = CornerRadius::same(12);
+    let radius = CornerRadius::same(if p.is_ios { 14 } else { 12 });
     let w = &mut v.widgets;
     for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
         state.corner_radius = radius;
@@ -771,10 +1045,60 @@ fn paint_particles(painter: &Painter, rect: Rect, color: Color32, animate: bool,
 
 /// Paint one background scene inside `rect`. Used for the window background and for the scene
 /// preview thumbnails in Settings.
+/// Floating glass orbs of the iOS 27 Liquid wallpaper: translucent spheres with a bright top-left
+/// specular arc and a faint lower rim, drifting very slowly while animations are enabled.
+fn paint_liquid_orbs(painter: &Painter, rect: Rect, sc: &SceneColors, dark: bool, animate: bool, t: f32) {
+    let w = rect.width().max(1.0);
+    let h = rect.height().max(1.0);
+    let lt = rect.left_top();
+    let m = w.min(h);
+    let white = rgb(255, 255, 255);
+    // (x, y, radius as fraction of min(w, h), drift phase)
+    let orbs: [(f32, f32, f32, f32); 5] = [
+        (0.80, 0.22, 0.20, 0.0),
+        (0.13, 0.70, 0.15, 1.4),
+        (0.93, 0.84, 0.11, 2.6),
+        (0.42, 0.09, 0.085, 3.7),
+        (0.62, 0.90, 0.07, 4.8),
+    ];
+    for (x, y, r, ph) in orbs {
+        let ox = if animate { (t * 0.27 + ph).sin() * w * 0.014 } else { 0.0 };
+        let oy = if animate { (t * 0.21 + ph * 1.6).cos() * h * 0.022 } else { 0.0 };
+        let c = lt + vec2(w * x + ox, h * y + oy);
+        let rad = m * r;
+        let fill = if dark {
+            with_alpha(mix(sc.glows[0], white, 0.35), 15)
+        } else {
+            rgba(255, 255, 255, 92)
+        };
+        painter.circle_filled(c, rad, fill);
+        // Soft inner body gradient: a smaller, slightly brighter disc towards the top-left.
+        painter.circle_filled(c + vec2(-rad * 0.10, -rad * 0.12), rad * 0.72, if dark { rgba(255, 255, 255, 8) } else { rgba(255, 255, 255, 64) });
+        // Bright specular arc along the upper-left rim.
+        let rim_a = if dark { 64.0 } else { 200.0 };
+        let arc = |from: f32, to: f32, width: f32, alpha: f32| {
+            let steps = 22;
+            let pts: Vec<Pos2> = (0..=steps)
+                .map(|i| {
+                    let a = from + (to - from) * (i as f32 / steps as f32);
+                    c + Vec2::angled(a) * rad
+                })
+                .collect();
+            painter.add(egui::Shape::line(pts, egui::epaint::PathStroke::new(width, rgba(255, 255, 255, alpha as u8))));
+        };
+        arc((-165f32).to_radians(), (-55f32).to_radians(), 1.6, rim_a);
+        arc((25f32).to_radians(), (125f32).to_radians(), 1.2, rim_a * 0.35);
+        // Small glint near the top-left of the orb.
+        let glint = c + vec2(-rad * 0.42, -rad * 0.48);
+        painter.circle_filled(glint, rad * 0.10, rgba(255, 255, 255, if dark { 84 } else { 190 }));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn paint_scene(
     painter: &Painter,
     rect: Rect,
+    style: UiStyle,
     scene: Background,
     dark: bool,
     accent: Accent,
@@ -784,7 +1108,7 @@ pub fn paint_scene(
     time: f32,
     particle_color: Color32,
 ) {
-    let sc = scene_colors(scene, dark, accent);
+    let sc = scene_colors(style, scene, dark, accent);
     let t = if animate { time * speed } else { 0.0 };
     let w = rect.width().max(1.0);
     let h = rect.height().max(1.0);
@@ -792,6 +1116,30 @@ pub fn paint_scene(
     let white = rgb(255, 255, 255);
 
     match scene {
+        Background::Liquid => {
+            // Base colour field + slow, large pastel/saturated clouds.
+            vertical_gradient(painter, rect, sc.top, sc.bottom, 28);
+            let dx = (t * 0.07).sin() * w * 0.025;
+            let dy = (t * 0.05).cos() * h * 0.03;
+            let (s0, s1, s2, s3) = if dark { (1.85, 1.55, 1.70, 0.95) } else { (1.85, 1.50, 1.75, 1.10) };
+            glow(painter, lt + vec2(w * 0.10 + dx, h * 0.00 + dy), w * 0.72, sc.glows[0], s0);
+            glow(painter, lt + vec2(w * 0.94 - dx, h * 0.08 - dy), w * 0.62, sc.glows[1], s1);
+            glow(painter, lt + vec2(w * 0.82 + dx * 0.6, h * 1.02 + dy), w * 0.72, sc.glows[2], s2);
+            glow(painter, lt + vec2(w * 0.03 - dx * 0.4, h * 0.98 + dy * 0.5), w * 0.52, sc.glows[0], s3);
+            // A brighter core near the top centre gives the wallpaper the iOS "lit from behind" depth.
+            glow(painter, lt + vec2(w * 0.56, h * 0.02), w * 0.36, mix(sc.glows[1], white, 0.3), if dark { 0.70 } else { 0.85 });
+            paint_liquid_orbs(painter, rect, &sc, dark, animate, t);
+            if !dark {
+                // Milky top wash keeps light-mode glass panels readable over the pastel clouds.
+                vertical_gradient(
+                    painter,
+                    rect,
+                    rgba(255, 255, 255, 26),
+                    rgba(255, 255, 255, 0),
+                    8,
+                );
+            }
+        }
         Background::Nebula => {
             painter.rect_filled(rect, 0.0, sc.base);
             let dx = (t * 0.11).sin() * w * 0.02;
@@ -933,6 +1281,7 @@ pub fn paint_scene(
     if particles {
         let count = match scene {
             Background::Minimal => 14,
+            Background::Liquid => 24,
             _ => 34,
         };
         paint_particles(painter, rect, particle_color, animate, t, count);
@@ -946,6 +1295,7 @@ pub fn paint_background(painter: &Painter, rect: Rect, pal: &Palette, settings: 
     paint_scene(
         painter,
         rect,
+        pal.style,
         settings.background,
         pal.dark,
         settings.accent,
@@ -958,9 +1308,9 @@ pub fn paint_background(painter: &Painter, rect: Rect, pal: &Palette, settings: 
 }
 
 /// Small static preview of a background scene (Settings thumbnails).
-pub fn paint_thumb(painter: &Painter, rect: Rect, scene: Background, dark: bool, accent: Accent) {
+pub fn paint_thumb(painter: &Painter, rect: Rect, style: UiStyle, scene: Background, dark: bool, accent: Accent) {
     let dot = if dark { rgba(200, 210, 255, 58) } else { rgba(70, 90, 180, 66) };
-    paint_scene(painter, rect, scene, dark, accent, false, false, 1.0, 0.0, dot);
+    paint_scene(painter, rect, style, scene, dark, accent, false, false, 1.0, 0.0, dot);
 }
 
 /// Animation speed multiplier.

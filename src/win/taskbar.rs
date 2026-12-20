@@ -3,7 +3,7 @@
 //! to the clock (crisp per-pixel alpha glass via GDI+ into a layered window; no UI loop, redrawn
 //! only when readings/taskbar geometry change). Clicking the panel opens the main Battery Hub window.
 
-use crate::model::DeviceKind;
+use crate::model::{DeviceKind, UiStyle};
 use std::cell::OnceCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
@@ -502,6 +502,7 @@ struct Snapshot {
     enabled: bool,
     items: Vec<TaskbarItem>,
     accent: [u8; 3],
+    style: UiStyle,
 }
 
 #[derive(Clone, Default)]
@@ -516,6 +517,7 @@ struct Display {
     items: Vec<TaskbarItem>,
     plus: usize,
     accent: [u8; 3],
+    style: UiStyle,
     hovered: bool,
 }
 
@@ -575,9 +577,9 @@ pub fn start(wake: Arc<dyn Fn() + Send + Sync>) {
 }
 
 /// Update what the taskbar panel shows. Cheap when nothing changed (no window message is sent).
-pub fn set_data(enabled: bool, items: Vec<TaskbarItem>, accent: [u8; 3]) {
+pub fn set_data(enabled: bool, items: Vec<TaskbarItem>, accent: [u8; 3], style: UiStyle) {
     let shared = shared();
-    let next = Snapshot { enabled, items, accent };
+    let next = Snapshot { enabled, items, accent, style };
     let changed = {
         let mut s = shared.snapshot.lock().unwrap();
         if *s == next {
@@ -826,7 +828,7 @@ unsafe fn update_window(hwnd: Hwnd, shared: &Arc<Shared>, from_timer: bool) {
         let mut visible = false;
         let mut display = Display::default();
         if snap.enabled && !snap.items.is_empty() && !suppressed && tb_ok {
-            if let Some(mut d) = compute_layout(&snap.items, snap.accent, tb, tray_left) {
+            if let Some(mut d) = compute_layout(&snap.items, snap.accent, snap.style, tb, tray_left) {
                 d.hovered = shared.hovered.load(Ordering::SeqCst);
                 display = d;
                 visible = true;
@@ -842,6 +844,7 @@ unsafe fn update_window(hwnd: Hwnd, shared: &Arc<Shared>, from_timer: bool) {
                 || display.items != old.items
                 || display.plus != old.plus
                 || display.accent != old.accent
+                || display.style != old.style
                 || display.hovered != old.hovered
                 || (display.scale - old.scale).abs() > f32::EPSILON
         };
@@ -878,7 +881,7 @@ unsafe fn update_window(hwnd: Hwnd, shared: &Arc<Shared>, from_timer: bool) {
 }
 
 /// Returns a display + position if the panel should be visible.
-unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], tb: Rect, tray_left: i32) -> Option<Display> {
+unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], style: UiStyle, tb: Rect, tray_left: i32) -> Option<Display> {
     unsafe {
         let tb_h = tb.bottom - tb.top;
         let scale = (tb_h as f32 / 48.0).clamp(0.8, 3.0);
@@ -946,6 +949,7 @@ unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], tb: Rect, tray_
             items: items[..n].to_vec(),
             plus,
             accent,
+            style,
             hovered: false,
         })
     }
@@ -1045,14 +1049,31 @@ unsafe fn draw_content(gp: &GdiPlus, g: Handle, d: &Display) {
         // Rest state: completely transparent background — the icons and percentages sit directly
         // on the taskbar, like native tray items. On hover a soft glass pill fades in.
         if d.hovered {
-            let r = 9.0 * d.scale;
+            let ios = d.style == UiStyle::Ios27;
+            let r = if ios { ph * 0.5 } else { 9.0 * d.scale };
             let pill = rounded_rect(gp, 0.5, 0.5, pw - 1.0, ph - 1.0, r);
-            let fill = gp.solid(argb(52, mixf(70.0, ar, 0.30) as u8, mixf(76.0, ag, 0.30) as u8, mixf(104.0, ab, 0.32) as u8));
-            (gp.fill_path)(g, fill, pill);
-            (gp.delete_brush)(fill);
-            let pen = gp.pen(argb(84, 255, 255, 255), 1.0);
-            (gp.draw_path)(g, pen, pill);
-            (gp.delete_pen)(pen);
+            if ios {
+                // iOS 27 Liquid Glass capsule: luminous tinted glass with a bright rim and a second
+                // inner highlight ring that suggests refracted thickness.
+                let c = gp.solid(argb(58, mixf(236.0, ar, 0.16) as u8, mixf(240.0, ag, 0.16) as u8, mixf(250.0, ab, 0.16) as u8));
+                (gp.fill_path)(g, c, pill);
+                (gp.delete_brush)(c);
+                let pen = gp.pen(argb(118, 255, 255, 255), 1.0);
+                (gp.draw_path)(g, pen, pill);
+                (gp.delete_pen)(pen);
+                let inner = rounded_rect(gp, 1.7, 1.7, pw - 3.4, ph - 3.4, ((ph - 3.4) * 0.5).max(2.0));
+                let pen2 = gp.pen(argb(48, 255, 255, 255), 1.0);
+                (gp.draw_path)(g, pen2, inner);
+                (gp.delete_pen)(pen2);
+                (gp.delete_path)(inner);
+            } else {
+                let c = gp.solid(argb(52, mixf(70.0, ar, 0.30) as u8, mixf(76.0, ag, 0.30) as u8, mixf(104.0, ab, 0.32) as u8));
+                (gp.fill_path)(g, c, pill);
+                (gp.delete_brush)(c);
+                let pen = gp.pen(argb(84, 255, 255, 255), 1.0);
+                (gp.draw_path)(g, pen, pill);
+                (gp.delete_pen)(pen);
+            }
             (gp.delete_path)(pill);
         }
 

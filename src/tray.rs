@@ -606,7 +606,7 @@ fn draw_number(canvas: &mut Canvas, text: &str, x0: usize, y0: usize, scale: usi
 
 /// Glyph colour from the tray colour setting (Auto by level / Accent / black-and-white).
 fn icon_color(r: Option<crate::model::Reading>, online: bool, s: &Settings) -> Color32 {
-    let pal = palette_for(true, s.accent, s.background, false);
+    let pal = palette_for(s.style, true, s.accent, s.background, false);
     match s.tray_color {
         TrayColor::Mono => {
             if online && r.is_some() {

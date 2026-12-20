@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Battery Hub — Apple-style taskbar concepts</title>
+<style>
+  :root{
+    --sf: "SF Pro Display", "SF Pro Text", -apple-system, "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    --accent: #7aa8ff;
+    --accent2: #b99cff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;width:1600px;height:560px;overflow:hidden;font-family:var(--sf);color:#fff;
+    background:
+      radial-gradient(900px 460px at 14% -8%, rgba(84,110,220,.55), transparent 62%),
+      radial-gradient(760px 440px at 88% 108%, rgba(150,84,220,.45), transparent 60%),
+      radial-gradient(620px 380px at 62% 20%, rgba(60,150,220,.22), transparent 65%),
+      linear-gradient(135deg,#080b17 0%,#101732 48%,#1a1230 100%);
+  }
+  body::before{content:"";position:absolute;inset:0;
+    background-image:radial-gradient(rgba(255,255,255,.055) 1px, transparent 1px);
+    background-size:26px 26px;opacity:.5;pointer-events:none}
+  .page{position:relative;width:1600px;height:560px;padding:38px 56px 30px;display:flex;flex-direction:column}
+
+  header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px}
+  .kicker{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;
+    color:rgba(255,255,255,.56);font-weight:600;margin-bottom:8px}
+  .kicker .dot{width:7px;height:7px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));
+    box-shadow:0 0 12px rgba(122,168,255,.8)}
+  h1{margin:0;font-size:40px;line-height:1.05;font-weight:700;letter-spacing:-.025em;
+    background:linear-gradient(180deg,#fff 30%,rgba(255,255,255,.72));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{margin-top:9px;font-size:15.5px;line-height:1.45;color:rgba(255,255,255,.62);max-width:780px;font-weight:400}
+  .badge{align-self:flex-start;display:flex;align-items:center;gap:8px;padding:7px 13px;border-radius:999px;
+    background:rgba(255,255,255,.075);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(24px) saturate(160%);
+    font-size:12.5px;font-weight:600;color:rgba(255,255,255,.8);white-space:nowrap}
+  .badge svg{width:14px;height:14px;opacity:.85}
+
+  .stage{flex:1;display:flex;flex-direction:column;justify-content:center;gap:18px;margin-top:8px}
+
+  /* enlarged preview strip */
+  .zoom-wrap{display:flex;align-items:center;gap:22px}
+  .zoom-label{font-size:11.5px;letter-spacing:.09em;text-transform:uppercase;color:rgba(255,255,255,.38);font-weight:600;
+    writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap}
+  .zoom-bar{flex:1;height:108px;border-radius:28px;display:flex;align-items:center;justify-content:flex-end;gap:36px;padding:0 34px;
+    background:linear-gradient(180deg,rgba(44,48,64,.72),rgba(24,26,36,.78));
+    border:1px solid rgba(255,255,255,.11);backdrop-filter:blur(40px) saturate(170%);
+    box-shadow:0 24px 60px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.12);
+    transform:scale(1);}
+  .zoom-bar .spacer{flex:1}
+
+  /* actual-size taskbar mock */
+  .taskbar{height:52px;border-radius:16px;display:flex;align-items:center;padding:0 14px;gap:4px;
+    background:rgba(26,28,36,.78);border:1px solid rgba(255,255,255,.1);
+    box-shadow:0 16px 40px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.08);
+    backdrop-filter:blur(34px) saturate(160%)}
+  .app-icons{display:flex;align-items:center;gap:9px;padding-left:8px}
+  .app{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 4px 10px rgba(0,0,0,.28)}
+  .app svg{width:17px;height:17px}
+  .a-start{background:linear-gradient(135deg,#58a6ff,#2f6fe4)}
+  .a-search{background:rgba(255,255,255,.11);border:1px solid rgba(255,255,255,.14)}
+  .a-folder{background:linear-gradient(135deg,#ffd36b,#f2a12c)}
+  .a-browser{background:radial-gradient(circle at 30% 30%,#7dd3fc,#2563eb 55%,#16a34a 80%)}
+  .a-chat{background:linear-gradient(135deg,#63c5ff,#2b8be0)}
+  .a-battery{background:linear-gradient(135deg,#9a86ff,#5a7dff);box-shadow:0 0 0 2px rgba(122,168,255,.35),0 0 16px rgba(122,168,255,.55)}
+  .tb-spacer{flex:1}
+  .tray{display:flex;align-items:center;gap:15px;color:rgba(255,255,255,.82);padding-right:6px}
+  .tray svg{width:17px;height:17px;display:block;opacity:.9}
+  .tray .lang{font-size:13px;font-weight:600;letter-spacing:.02em}
+  .tray .clock{display:flex;flex-direction:column;align-items:flex-end;line-height:1.25;font-size:12.5px;font-weight:500;letter-spacing:.01em}
+
+  /* base widget item styles */
+  .items{display:flex;align-items:center;gap:14px}
+  .item{display:flex;align-items:center;gap:6px;white-space:nowrap}
+  .item svg{display:block;flex:none;width:17px;height:17px}
+  .item b{font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums;font-size:13.5px}
+  .bolt{color:#30d158}
+
+  /* ============ scale presets ============ */
+  .zoom-bar .items{gap:20px}
+  .zoom-bar .item{gap:11px}
+  .zoom-bar .item svg{width:34px;height:34px}
+  .zoom-bar .item b{font-size:27px}
+  .zoom-bar .tray svg{width:30px;height:30px}
+  .zoom-bar .tray{gap:26px}
+  .zoom-bar .tray .lang{font-size:23px}
+  .zoom-bar .tray .clock{font-size:21px}
+
+  /* ---------- Variant A: Liquid Glass Capsule ---------- */
+  body.vA .items.capsule{padding:8px 18px;border-radius:999px;
+    background:linear-gradient(180deg,rgba(255,255,255,.17),rgba(255,255,255,.065));
+    border:1px solid rgba(255,255,255,.26);
+    box-shadow:0 10px 26px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.42), inset 0 -1px 0 rgba(0,0,0,.18);
+    backdrop-filter:blur(30px) saturate(190%);}
+  body.vA .zoom-bar .items.capsule{padding:11px 26px;border-radius:999px}
+  body.vA .item svg{color:rgba(255,255,255,.94)}
+  body.vA .item b{color:#fff}
+  body.vA .item .bolt{color:#5ee58a;filter:drop-shadow(0 0 6px rgba(48,209,88,.55))}
+  body.vA .items.capsule .sep{width:1px;height:16px;background:rgba(255,255,255,.2);margin:0 2px}
+  body.vA .zoom-bar .items.capsule .sep{height:26px}
+
+  /* ---------- Variant B: Dynamic Island ---------- */
+  body.vB .items.island{padding:7px 18px;border-radius:999px;background:rgba(0,0,0,.9);
+    border:1px solid rgba(255,255,255,.09);
+    box-shadow:0 10px 28px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.12), 0 0 0 1px rgba(0,0,0,.6);
+    position:relative;overflow:hidden}
+  body.vB .items.island::before{content:"";position:absolute;left:0;right:0;top:0;height:52%;
+    background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,0));pointer-events:none}
+  body.vB .zoom-bar .items.island{padding:12px 28px}
+  body.vB .item svg{color:rgba(255,255,255,.9)}
+  body.vB .item b{color:#fff}
+  body.vB .item .pct{display:inline-flex;align-items:center;gap:7px}
+  body.vB .item .led{width:6px;height:6px;border-radius:50%;background:#30d158;box-shadow:0 0 9px rgba(48,209,88,.9)}
+  body.vB .zoom-bar .item .led{width:10px;height:10px}
+  body.vB .item.charging b{color:#8df0a8}
+  body.vB .items.island .sep{width:4px;height:4px;border-radius:50%;background:rgba(255,255,255,.25);margin:0 2px}
+  body.vB .zoom-bar .items.island .sep{width:6px;height:6px}
+
+  /* ---------- Variant C: macOS Menu Bar (pure, SF-symbol minimal) ---------- */
+  body.vC .items.menubar{padding:0;background:transparent;border:none;box-shadow:none}
+  body.vC .item{gap:5px}
+  body.vC .item svg{color:rgba(255,255,255,.86);stroke-width:1.65}
+  body.vC .item b{font-weight:500;color:rgba(255,255,255,.93);font-size:13px;letter-spacing:.005em}
+  body.vC .items.menubar .sep{width:1px;height:15px;background:rgba(255,255,255,.2);margin:0 3px}
+  body.vC .zoom-bar .items.menubar .sep{height:26px}
+  body.vC .item .bolt{color:#30d158}
+
+  /* ---------- Variant D: Rings / Control Center glass chips ---------- */
+  body.vD .items.ringbar{gap:6px;background:transparent;border:none;padding:0;box-shadow:none}
+  body.vD .zoom-bar .items.ringbar{gap:10px}
+  body.vD .rchip{display:flex;align-items:center;gap:5px;padding:4px 11px 4px 5px;border-radius:999px;
+    background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.06));
+    border:1px solid rgba(255,255,255,.22);
+    box-shadow:0 6px 18px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.35);
+    backdrop-filter:blur(26px) saturate(180%)}
+  body.vD .zoom-bar .rchip{padding:6px 18px 6px 7px;gap:9px}
+  body.vD .rchip .ring{position:relative;width:24px;height:24px;display:flex;align-items:center;justify-content:center;flex:none}
+  body.vD .zoom-bar .rchip .ring{width:42px;height:42px}
+  body.vD .rchip .ring > svg.track{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+  body.vD .rchip .ring > svg.ic{width:12px;height:12px;color:rgba(255,255,255,.94);position:relative;z-index:1}
+  body.vD .zoom-bar .rchip .ring > svg.ic{width:21px;height:21px}
+  body.vD .rchip b{font-weight:600;color:#fff;font-size:13px}
+  body.vD .zoom-bar .rchip b{font-size:25px}
+  body.vD .item .bolt{color:#30d158}
+  body.vD .ring .track{stroke:rgba(255,255,255,.16)}
+  body.vD .ring .bar{stroke-linecap:round}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div>
+      <div class="kicker"><span class="dot"></span>Battery Hub · концепты панели задач</div>
+      <h1 id="title"></h1>
+      <div class="sub" id="sub"></div>
+    </div>
+    <div class="badge">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M5 8.5c2.5 1.2 4.7 1.2 7 0M5 15.5c2.5-1.2 4.7-1.2 7 0M12 8.5c2.3 1.2 4.5 1.2 7 0M12 15.5c2.3-1.2 4.5-1.2 7 0"/></svg>
+      Apple-style concepts
+    </div>
+  </header>
+
+  <div class="stage">
+    <div class="zoom-wrap">
+      <div class="zoom-label">увеличено ×2</div>
+      <div class="zoom-bar">
+        <div class="spacer"></div>
+        <div id="zoomWidget"></div>
+        <div class="tray" id="zoomTray"></div>
+      </div>
+    </div>
+    <div class="taskbar">
+      <div class="app-icons">
+        <div class="app a-start"><svg viewBox="0 0 24 24" fill="#fff"><rect x="4" y="4" width="7" height="7" rx="1.6"/><rect x="13" y="4" width="7" height="7" rx="1.6"/><rect x="4" y="13" width="7" height="7" rx="1.6"/><rect x="13" y="13" width="7" height="7" rx="1.6"/></svg></div>
+        <div class="app a-search"><svg viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="5.5"/><path d="M15.5 15.5 19 19"/></svg></div>
+        <div class="app a-folder"><svg viewBox="0 0 24 24" fill="rgba(255,255,255,.92)"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2.5h7A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10z"/></svg></div>
+        <div class="app a-browser"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><path d="M5 12h14M12 4.5c2.2 2.2 3.2 4.7 3.2 7.5s-1 5.3-3.2 7.5c-2.2-2.2-3.2-4.7-3.2-7.5S9.8 6.7 12 4.5z"/></svg></div>
+        <div class="app a-chat"><svg viewBox="0 0 24 24" fill="rgba(255,255,255,.94)"><path d="M12 4.5c-4.4 0-8 3-8 6.7 0 2 1.1 3.8 2.8 5l-.7 3 3.2-1.6c.9.3 1.8.4 2.7.4 4.4 0 8-3 8-6.8s-3.6-6.7-8-6.7z"/></svg></div>
+        <div class="app a-battery"><svg viewBox="0 0 24 24" fill="#fff"><path d="M13.4 2.2 4.8 13.1a.6.6 0 0 0 .5 1h5.1l-.9 7.5a.4.4 0 0 0 .7.3l8.9-11.2a.6.6 0 0 0-.5-1h-5.2l1-7.2a.4.4 0 0 0-.7-.3z"/></svg></div>
+      </div>
+      <div class="tb-spacer"></div>
+      <div id="tbWidget"></div>
+      <div class="tray" id="tbTray" style="margin-left:10px"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const v = params.get('v') || 'A';
+document.body.className = 'v' + v;
+
+const META = {
+  A: {
+    title: 'Liquid Glass Capsule',
+    sub: 'Матовое «жидкое стекло» в духе macOS Control Center: полупрозрачная капсула с тонкой светящейся кромкой, мягким бликом сверху и сочными SF-иконками. Всегда видна на панели задач, но не спорит с треем.'
+  },
+  B: {
+    title: 'Dynamic Island',
+    sub: 'Чёрная капсула как Dynamic Island в iPhone: контрастная, лаконичная, с тонким внутренним бликом, цветными LED-индикаторами и зелёным статусом зарядки. Максимально заметная и премиальная.'
+  },
+  C: {
+    title: 'macOS Menu Bar',
+    sub: 'Чистый минимализм строки меню macOS: прозрачный фон, тонкие SF-symbol иконки, аккуратные цифры табличным шрифтом и тонкий разделитель перед системным треем. Полностью сливается с панелью задач.'
+  },
+  D: {
+    title: 'Glass Rings',
+    sub: 'Стеклянные чипы в духе виджетов и Control Center: у каждого устройства своя frosted-капсула с тонким цветным кольцом прогресса вокруг иконки (зелёный / жёлтый / красный по уровню) и процентом.'
+  }
+};
+
+const ICONS = {
+  mouse: '<rect x="7.5" y="3.5" width="9" height="17" rx="4.5"/><path d="M12 3.5v5"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6 10.2h.01M9.5 10.2h.01M13 10.2h.01M16.5 10.2h.01M6.5 14h11"/>',
+  headset: '<path d="M4 14.5v-2.3a8 8 0 0 1 16 0v2.3"/><rect x="3" y="13.2" width="4.2" height="7.2" rx="2.1" fill="currentColor" stroke="none"/><rect x="16.8" y="13.2" width="4.2" height="7.2" rx="2.1" fill="currentColor" stroke="none"/>',
+  gamepad: '<path d="M7 7h10a5 5 0 0 1 4.5 7.2l-1 2.2a2 2 0 0 1-3.4.4L15 14H9l-2.1 2.8a2 2 0 0 1-3.4-.4l-1-2.2A5 5 0 0 1 7 7z"/><path d="M8 10.4v3.2M6.4 12h3.2"/><circle cx="15.6" cy="11" r=".85" fill="currentColor" stroke="none"/><circle cx="17.6" cy="13.1" r=".85" fill="currentColor" stroke="none"/>',
+  bolt: '<path d="M13 2 5 13h6l-1 9 8-12h-6l1-8z" fill="currentColor" stroke="none"/>'
+};
+const svg = (name, cls='') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+
+const devices = [
+  { kind:'mouse', pct:82, level:'good' },
+  { kind:'gamepad', pct:65, level:'good' },
+  { kind:'headset', pct:70, level:'good' },
+  { kind:'keyboard', pct:42, level:'good' }
+];
+
+const levelColor = { good:'#30d158', warn:'#ffd60a', bad:'#ff453a' };
+
+function widgetHTML() {
+  if (v === 'D') {
+    return '<div class="items ringbar">' + devices.map((d,i)=>{
+      const c = levelColor[d.level];
+      const r = 9.5, circ = 2*Math.PI*r;
+      const bb = i === 0 ? '' : ''; // keyboard 42 still green-ish; use blue accent on first for Apple feel
+      return `<span class="rchip">
+        <span class="ring">
+          <svg class="track" viewBox="0 0 24 24"><circle cx="12" cy="12" r="${r}" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="2.2"/></svg>
+          <svg class="track" viewBox="0 0 24 24"><circle class="bar" cx="12" cy="12" r="${r}" fill="none" stroke="${c}" stroke-width="2.2" stroke-dasharray="${(circ*d.pct/100).toFixed(2)} ${circ.toFixed(2)}"/></svg>
+          ${svg(d.kind,'ic')}
+        </span>
+        <b>${d.pct}%</b>
+      </span>`;
+    }).join('') + '</div>';
+  }
+  const sep = v === 'C' ? '<span class="sep"></span>' :
+              v === 'B' ? '<span class="sep"></span>' : '';
+  const cls = v === 'A' ? 'items capsule' : v === 'B' ? 'items island' : 'items menubar';
+  const items = devices.map((d,i)=>{
+    const bolt = d.kind === 'gamepad' ? svg('bolt','bolt') : '';
+    let pct;
+    if (v === 'B') {
+      pct = `<span class="pct">${i===0?'<span class="led"></span>':''}<b>${d.pct}%</b></span>`;
+    } else {
+      pct = `<b>${d.pct}%</b>`;
+    }
+    return `<span class="item ${d.kind==='gamepad'?'charging':''}">${svg(d.kind)}${pct}${bolt}</span>`;
+  }).join(v === 'C' ? '' : sep);
+  if (v === 'C') {
+    // menu-bar style: single thin separators between devices too
+    const parts = [];
+    devices.forEach((d,i)=>{
+      if (i) parts.push('<span class="sep"></span>');
+      const bolt = d.kind === 'gamepad' ? svg('bolt','bolt') : '';
+      parts.push(`<span class="item">${svg(d.kind)}<b>${d.pct}%</b>${bolt}</span>`);
+    });
+    return `<div class="${cls}">${parts.join('')}</div>`;
+  }
+  return `<div class="${cls}">${items}</div>`;
+}
+
+function trayHTML() {
+  return `
+    <span class="chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14.5 6-6 6 6"/></svg></span>
+    <span class="lang">РУС</span>
+    <span class="net"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="15" height="11" rx="2"/><path d="M18 8.5h2.5v6H18M8 19.5h8"/></svg></span>
+    <span class="vol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3l4.2-3.6v12.2L7 14.5H4z"/><path d="M14.5 9a4.2 4.2 0 0 1 0 6M17 6.5a7.6 7.6 0 0 1 0 11"/></svg></span>
+    <span class="clock"><span>14:02</span><span>21.12.2026</span></span>`;
+}
+
+document.getElementById('title').textContent = META[v].title;
+document.getElementById('sub').textContent = META[v].sub;
+document.getElementById('zoomWidget').innerHTML = widgetHTML();
+document.getElementById('zoomTray').innerHTML = trayHTML();
+document.getElementById('tbWidget').innerHTML = widgetHTML();
+document.getElementById('tbTray').innerHTML = trayHTML();
+</script>
+</body>
+</html>

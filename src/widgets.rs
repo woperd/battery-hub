@@ -2,28 +2,110 @@
 //! sparkline, device icons.
 #![allow(dead_code)]
 
-use crate::model::{DeviceKind, HistoryPoint};
+use crate::model::{DeviceKind, HistoryPoint, UiStyle};
 use crate::theme::{self, family_bold, Palette};
-use eframe::egui::epaint::PathStroke;
+use eframe::egui::epaint::{PathStroke, Shadow};
 use eframe::egui::{
-    accesskit::Role, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Margin, Painter, Pos2, Rect, Response,
-    RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    accesskit::Role, Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, LayerId, Margin, Order, Painter, Pos2,
+    Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
 };
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+/// Soft drop shadow used by iOS 27 glass cards (deep neutral in dark mode, cool haze in light).
+pub fn card_shadow(pal: &Palette) -> Shadow {
+    Shadow {
+        offset: [0, if pal.dark { 8 } else { 10 }],
+        blur: if pal.dark { 26 } else { 30 },
+        spread: 0,
+        color: if pal.dark {
+            Color32::from_black_alpha(56)
+        } else {
+            Color32::from_rgba_unmultiplied(40, 50, 92, 36)
+        },
+    }
+}
+
+/// Floating glass sheet frame for modal windows in the iOS 27 style.
+pub fn window_frame(pal: &Palette) -> Frame {
+    let stroke_col = if pal.is_ios {
+        Color32::from_rgba_unmultiplied(255, 255, 255, if pal.dark { 98 } else { 235 })
+    } else {
+        pal.panel_stroke
+    };
+    let f = Frame::NONE
+        .fill(pal.popup_bg)
+        .stroke(Stroke::new(if pal.is_ios { 1.2 } else { 1.0 }, stroke_col))
+        .corner_radius(CornerRadius::same(pal.radius_panel))
+        .inner_margin(Margin::same(18));
+    if pal.is_ios {
+        f.shadow(Shadow {
+            offset: [0, 18],
+            blur: 52,
+            spread: 0,
+            color: Color32::from_black_alpha(if pal.dark { 120 } else { 56 }),
+        })
+    } else {
+        f
+    }
+}
+
+/// Specular top rim + faint inner hairline of an iOS 27 Liquid Glass surface. Painted after the
+/// frame content, so the bright edge sits on top of the translucent fill like a glass bevel.
+pub fn paint_glass_rim(painter: &Painter, rect: Rect, radius: u8, pal: &Palette) {
+    if !pal.is_ios || rect.width() < 24.0 || rect.height() < 16.0 {
+        return;
+    }
+    let r = radius.saturating_sub(1);
+    let inset = (radius as f32 * 0.95).max(8.0);
+    let y = rect.top() + 1.25;
+    let a = if pal.dark { 86 } else { 235 };
+    if rect.width() > inset * 2.0 + 4.0 {
+        painter.line_segment(
+            [Pos2::new(rect.left() + inset, y), Pos2::new(rect.right() - inset, y)],
+            Stroke::new(1.2, Color32::from_rgba_unmultiplied(255, 255, 255, a)),
+        );
+    }
+    let inner = if pal.dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 78)
+    };
+    painter.rect_stroke(
+        rect.shrink(2.0),
+        CornerRadius::same(r.saturating_sub(1)),
+        Stroke::new(1.0, inner),
+        StrokeKind::Inside,
+    );
+}
+
+/// Specular rim for every visible modal window; drawn on a foreground layer above the window
+/// glass so the bright top edge is not covered by the window's own fill.
+pub fn paint_window_rim(ctx: &Context, rect: Rect, pal: &Palette) {
+    if !pal.is_ios {
+        return;
+    }
+    let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("bh_windows_rim")));
+    paint_glass_rim(&painter, rect, pal.radius_panel, pal);
+}
+
 pub fn panel_frame(pal: &Palette) -> Frame {
-    Frame::NONE
+    let f = Frame::NONE
         .fill(pal.panel_fill)
         .stroke(Stroke::new(1.0, pal.panel_stroke))
-        .corner_radius(CornerRadius::same(18))
-        .inner_margin(Margin::same(16))
+        .corner_radius(CornerRadius::same(pal.radius_panel))
+        .inner_margin(Margin::same(if pal.is_ios { 18 } else { 16 }));
+    if pal.is_ios {
+        f.shadow(card_shadow(pal))
+    } else {
+        f
+    }
 }
 
 pub fn nested_frame(pal: &Palette) -> Frame {
     Frame::NONE
         .fill(pal.nested_fill)
         .stroke(Stroke::new(1.0, pal.nested_stroke))
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(pal.radius_nested))
         .inner_margin(Margin::same(12))
 }
 
@@ -225,6 +307,75 @@ pub fn title_bar_button(ui: &mut Ui, pal: &Palette, rect: Rect, icon: TitleIcon,
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Glyph of the iOS-style traffic-light window buttons.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TrafficLight {
+    Close,
+    Minimize,
+    Maximize,
+    Restore,
+}
+
+/// Round iOS 27 window button (red close / yellow minimize / green zoom). The glyph appears on
+/// hover; the hit target is a comfortable square around the 12 px circle.
+pub fn traffic_light(ui: &mut Ui, center: Pos2, kind: TrafficLight, label: &str) -> Response {
+    let rect = Rect::from_center_size(center, Vec2::splat(26.0));
+    let resp = ui.interact(rect, ui.scope_id().with(("bh_tl", label)), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered();
+        let pressed = resp.is_pointer_button_down_on();
+        let (base, rim) = match kind {
+            TrafficLight::Close => (Color32::from_rgb(255, 95, 87), Color32::from_rgb(198, 46, 40)),
+            TrafficLight::Minimize => (Color32::from_rgb(254, 188, 46), Color32::from_rgb(196, 132, 12)),
+            TrafficLight::Maximize | TrafficLight::Restore => {
+                (Color32::from_rgb(40, 200, 64), Color32::from_rgb(20, 138, 46))
+            }
+        };
+        let p = ui.painter();
+        let col = if pressed { theme::mix(base, Color32::BLACK, 0.16) } else { base };
+        p.circle_filled(center + Vec2::new(0.0, 0.7), 6.4, Color32::from_black_alpha(34));
+        p.circle_filled(center, 6.2, col);
+        p.circle_stroke(center, 6.0, Stroke::new(0.8, theme::fade(rim, 0.75)));
+        // soft top sheen
+        p.circle_filled(center + Vec2::new(-1.6, -2.2), 2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 44));
+        if hovered || pressed {
+            let glyph = theme::fade(rim, 0.95);
+            let stroke = Stroke::new(1.35, glyph);
+            let c = center;
+            let s = 2.6f32;
+            match kind {
+                TrafficLight::Close => {
+                    p.line_segment([c + Vec2::new(-s, -s), c + Vec2::new(s, s)], stroke);
+                    p.line_segment([c + Vec2::new(-s, s), c + Vec2::new(s, -s)], stroke);
+                }
+                TrafficLight::Minimize => {
+                    p.line_segment([c + Vec2::new(-s - 0.4, 0.0), c + Vec2::new(s + 0.4, 0.0)], stroke);
+                }
+                TrafficLight::Maximize => {
+                    p.line_segment([c + Vec2::new(-s - 0.3, 0.0), c + Vec2::new(s + 0.3, 0.0)], stroke);
+                    p.line_segment([c + Vec2::new(0.0, -s - 0.3), c + Vec2::new(0.0, s + 0.3)], stroke);
+                }
+                TrafficLight::Restore => {
+                    p.rect_stroke(
+                        Rect::from_center_size(c + Vec2::new(-1.0, -1.0), Vec2::splat(3.6)),
+                        CornerRadius::same(1),
+                        stroke,
+                        StrokeKind::Middle,
+                    );
+                    p.rect_stroke(
+                        Rect::from_center_size(c + Vec2::new(1.0, 1.0), Vec2::splat(3.6)),
+                        CornerRadius::same(1),
+                        stroke,
+                        StrokeKind::Middle,
+                    );
+                }
+            }
+        }
+    }
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PillStyle {
     Primary,
@@ -277,6 +428,21 @@ pub fn icon_pill(ui: &mut Ui, pal: &Palette, icon: Option<Icon>, label: &str, st
         };
         let painter = ui.painter();
         let body = rect.shrink2(Vec2::new(0.5, 1.0));
+        if pal.is_ios && enabled {
+            // Soft capsule shadow: accent glow under filled buttons, neutral lift under glass pills.
+            let shadow = match style {
+                PillStyle::Primary => theme::fade(pal.primary_b, if pal.dark { 0.42 } else { 0.34 }),
+                PillStyle::Danger => theme::fade(pal.bad, 0.22),
+                PillStyle::Secondary => {
+                    if pal.dark {
+                        Color32::from_black_alpha(38)
+                    } else {
+                        Color32::from_rgba_unmultiplied(40, 50, 92, 26)
+                    }
+                }
+            };
+            painter.rect_filled(body.translate(Vec2::new(0.0, 2.5)), CornerRadius::same(19), shadow);
+        }
         match gradient {
             Some((a, b)) if enabled => {
                 fill_rounded_gradient(painter, body, CornerRadius::same(19), a, b);
@@ -284,6 +450,26 @@ pub fn icon_pill(ui: &mut Ui, pal: &Palette, icon: Option<Icon>, label: &str, st
             }
             _ => {
                 painter.rect(body, CornerRadius::same(19), fill, Stroke::new(1.0, stroke_col), StrokeKind::Inside);
+            }
+        }
+        if pal.is_ios && enabled {
+            // bright top specular line of the glass capsule
+            let a = match style {
+                PillStyle::Primary => 104u8,
+                _ => {
+                    if pal.dark {
+                        62
+                    } else {
+                        190
+                    }
+                }
+            };
+            let y = body.top() + 1.4;
+            if body.width() > 24.0 {
+                painter.line_segment(
+                    [Pos2::new(body.left() + 18.0, y), Pos2::new(body.right() - 18.0, y)],
+                    Stroke::new(1.1, Color32::from_rgba_unmultiplied(255, 255, 255, a)),
+                );
             }
         }
         let mut x = body.left() + 17.0;
@@ -418,7 +604,7 @@ pub fn swatch_chip(ui: &mut Ui, pal: &Palette, selected: bool, a: Color32, b: Co
 }
 
 /// Background-scene preview thumbnail with a caption (Settings background choice).
-pub fn bg_thumb(ui: &mut Ui, pal: &Palette, selected: bool, scene: crate::model::Background, dark: bool, accent: crate::model::Accent, label: &str) -> Response {
+pub fn bg_thumb(ui: &mut Ui, pal: &Palette, selected: bool, style: UiStyle, scene: crate::model::Background, dark: bool, accent: crate::model::Accent, label: &str) -> Response {
     let w: f32 = 78.0;
     let thumb_h: f32 = 46.0;
     let font = FontId::proportional(11.5);
@@ -432,7 +618,7 @@ pub fn bg_thumb(ui: &mut Ui, pal: &Palette, selected: bool, scene: crate::model:
         let inner = trect.shrink(1.0);
         let painter = ui.painter();
         let clipped = painter.with_clip_rect(inner);
-        theme::paint_thumb(&clipped, inner, scene, dark, accent);
+        theme::paint_thumb(&clipped, inner, style, scene, dark, accent);
         let stroke = if selected {
             Stroke::new(2.0, pal.accent)
         } else if hovered {

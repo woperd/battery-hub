@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Battery Hub — Apple-style full app concepts</title>
+<style>
+  :root{
+    --sf: "SF Pro Display", "SF Pro Text", -apple-system, "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;width:1600px;height:1010px;overflow:hidden;font-family:var(--sf);}
+  body{position:relative;color:var(--text)}
+  body::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(255,255,255,.045) 1px, transparent 1px);background-size:24px 24px;opacity:.55}
+  .page{position:relative;width:1600px;height:1010px;padding:28px 44px 22px;display:flex;flex-direction:column}
+
+  /* ---------------- THEMES ---------------- */
+  body.s1{
+    --text:#f5f5f7; --text2:rgba(235,235,245,.68); --text3:rgba(235,235,245,.42);
+    --panel:rgba(255,255,255,.075); --panel-border:rgba(255,255,255,.14);
+    --card:rgba(255,255,255,.065); --card-border:rgba(255,255,255,.12);
+    --card-hover:rgba(255,255,255,.1);
+    --chip:rgba(255,255,255,.09); --chip-border:rgba(255,255,255,.14);
+    --accent:#6ea8ff; --accent2:#b18cff; --good:#30d158; --warn:#ffd60a; --bad:#ff453a; --charging:#64d2ff;
+    --ring-track:rgba(255,255,255,.13); --ring-inner:rgba(10,12,18,.55);
+    --win-bg:rgba(22,24,32,.58); --win-border:rgba(255,255,255,.2);
+    --titlebar-border:rgba(255,255,255,.1);
+    --seg-bg:rgba(255,255,255,.09); --seg-on-bg:rgba(255,255,255,.22); --seg-on-text:#fff;
+    --switch-on:#0a84ff; --switch-off:rgba(255,255,255,.2);
+    --btn-bg:rgba(255,255,255,.1); --btn-border:rgba(255,255,255,.16);
+    --btn-primary-bg:linear-gradient(180deg,#3f92ff,#0a6cff); --btn-primary-text:#fff;
+    --input-bg:rgba(255,255,255,.07); --log-bg:rgba(0,0,0,.2);
+    --radius-win:26px; --radius-card:20px; --radius-panel:22px;
+    background:
+      radial-gradient(900px 520px at 12% -10%, rgba(86,116,255,.55), transparent 62%),
+      radial-gradient(760px 480px at 92% 108%, rgba(170,96,255,.45), transparent 62%),
+      radial-gradient(640px 380px at 62% 26%, rgba(64,170,255,.25), transparent 66%),
+      linear-gradient(135deg,#080b18 0%,#111735 48%,#1a1232 100%);
+  }
+  body.s2{
+    --text:#1c1c1e; --text2:rgba(60,60,67,.62); --text3:rgba(60,60,67,.38);
+    --panel:rgba(255,255,255,.6); --panel-border:rgba(255,255,255,.85);
+    --card:rgba(255,255,255,.68); --card-border:rgba(255,255,255,.95);
+    --card-hover:rgba(255,255,255,.85);
+    --chip:rgba(120,120,128,.12); --chip-border:rgba(0,0,0,.04);
+    --accent:#0a84ff; --accent2:#5e5ce6; --good:#34c759; --warn:#ff9f0a; --bad:#ff3b30; --charging:#32ade6;
+    --ring-track:rgba(60,60,67,.14); --ring-inner:rgba(255,255,255,.55);
+    --win-bg:rgba(255,255,255,.56); --win-border:rgba(255,255,255,.8);
+    --titlebar-border:rgba(0,0,0,.06);
+    --seg-bg:rgba(120,120,128,.14); --seg-on-bg:#fff; --seg-on-text:#1c1c1e;
+    --switch-on:#34c759; --switch-off:rgba(120,120,128,.28);
+    --btn-bg:rgba(255,255,255,.7); --btn-border:rgba(0,0,0,.06);
+    --btn-primary-bg:linear-gradient(180deg,#3f9bff,#0a7cff); --btn-primary-text:#fff;
+    --input-bg:rgba(255,255,255,.62); --log-bg:rgba(255,255,255,.42);
+    --radius-win:30px; --radius-card:24px; --radius-panel:26px;
+    background:
+      radial-gradient(820px 520px at 8% 0%, #b7d9ff 0%, transparent 62%),
+      radial-gradient(760px 480px at 92% 10%, #ffd0e8 0%, transparent 60%),
+      radial-gradient(800px 520px at 70% 108%, #d4c8ff 0%, transparent 62%),
+      linear-gradient(135deg,#eef4ff 0%,#f8efff 48%,#e8f3ff 100%);
+  }
+  body.s2::before{background-image:radial-gradient(rgba(0,0,0,.035) 1px, transparent 1px)}
+  body.s3{
+    --text:#f2f2f7; --text2:rgba(235,235,245,.6); --text3:rgba(235,235,245,.36);
+    --panel:rgba(28,29,34,.82); --panel-border:rgba(255,255,255,.08);
+    --card:rgba(38,39,45,.72); --card-border:rgba(255,255,255,.075);
+    --card-hover:rgba(48,50,58,.8);
+    --chip:rgba(255,255,255,.07); --chip-border:rgba(255,255,255,.09);
+    --accent:#0a84ff; --accent2:#5ac8fa; --good:#30d158; --warn:#ffd60a; --bad:#ff453a; --charging:#64d2ff;
+    --ring-track:rgba(255,255,255,.1); --ring-inner:#18191d;
+    --win-bg:rgba(18,19,23,.86); --win-border:rgba(255,255,255,.1);
+    --titlebar-border:rgba(255,255,255,.07);
+    --seg-bg:rgba(255,255,255,.08); --seg-on-bg:#3a3b42; --seg-on-text:#fff;
+    --switch-on:#0a84ff; --switch-off:rgba(255,255,255,.16);
+    --btn-bg:rgba(255,255,255,.08); --btn-border:rgba(255,255,255,.1);
+    --btn-primary-bg:linear-gradient(180deg,#2f8fff,#0a6cff); --btn-primary-text:#fff;
+    --input-bg:rgba(255,255,255,.06); --log-bg:rgba(0,0,0,.26);
+    --radius-win:20px; --radius-card:16px; --radius-panel:18px;
+    background:
+      radial-gradient(900px 500px at 85% -10%, rgba(10,132,255,.22), transparent 60%),
+      radial-gradient(760px 460px at 8% 108%, rgba(90,200,250,.14), transparent 62%),
+      linear-gradient(135deg,#06070a 0%,#0d0f14 52%,#0a0c11 100%);
+  }
+
+  /* ---------------- HEADER ---------------- */
+  header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;min-height:78px}
+  .kicker{display:inline-flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--text3);font-weight:650;margin-bottom:6px}
+  .kicker .dot{width:7px;height:7px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 0 10px var(--accent)}
+  h1{margin:0;font-size:36px;line-height:1.04;font-weight:750;letter-spacing:-.03em;color:var(--text)}
+  .sub{margin-top:7px;font-size:14.5px;line-height:1.45;color:var(--text2);max-width:930px}
+  .badge{align-self:flex-start;display:flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;background:var(--chip);border:1px solid var(--chip-border);font-size:12px;font-weight:650;color:var(--text2);white-space:nowrap}
+
+  /* ---------------- APP WINDOW ---------------- */
+  .row1{display:flex;gap:16px;height:620px}
+  .appwin{width:1080px;height:620px;border-radius:var(--radius-win);background:var(--win-bg);border:1px solid var(--win-border);
+    box-shadow:0 30px 70px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.22);backdrop-filter:blur(46px) saturate(180%);
+    display:flex;flex-direction:column;overflow:hidden;flex:none}
+  body.s2 .appwin{box-shadow:0 30px 70px rgba(70,90,140,.22), inset 0 1px 0 rgba(255,255,255,.9)}
+  .titlebar{height:38px;flex:none;display:flex;align-items:center;padding:0 15px;border-bottom:1px solid var(--titlebar-border);position:relative}
+  .lights{display:flex;gap:8px;align-items:center}
+  .lights i{width:12px;height:12px;border-radius:50%;display:block;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.22)}
+  .lights .r{background:#ff5f57}.lights .y{background:#febc2e}.lights .g{background:#28c840}
+  body.s3 .lights i{background:rgba(255,255,255,.2);box-shadow:none}
+  .wtitle{position:absolute;left:0;right:0;text-align:center;font-size:13px;font-weight:650;color:var(--text2);letter-spacing:-.01em}
+  .wctl{position:absolute;right:15px;display:flex;align-items:center;gap:9px;color:var(--text3)}
+  .wctl svg{width:14px;height:14px}
+  .appbody{flex:1;padding:15px 22px 14px;display:flex;flex-direction:column;min-height:0}
+
+  .ahead{display:flex;align-items:center;gap:11px}
+  .atile{width:42px;height:42px;border-radius:12px;background:linear-gradient(145deg,#8f7bff,#4f8dff);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 18px rgba(80,110,255,.35), inset 0 1px 0 rgba(255,255,255,.35);flex:none}
+  .atile svg{width:21px;height:21px;fill:#fff}
+  .ahead h2{margin:0;font-size:25px;font-weight:750;letter-spacing:-.025em;line-height:1.1;color:var(--text)}
+  .ahead p{margin:2px 0 0;font-size:12px;color:var(--text2)}
+  .hactions{margin-left:auto;display:flex;align-items:center;gap:7px}
+  .pill{height:32px;padding:0 13px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--text);background:var(--btn-bg);border:1px solid var(--btn-border);white-space:nowrap}
+  .pill svg{width:14px;height:14px}
+  .statuspill{cursor:default;color:var(--text2)}
+  .statuspill i{width:7px;height:7px;border-radius:50%;background:var(--good);display:block;box-shadow:0 0 8px var(--good)}
+
+  .chips{display:flex;gap:7px;margin-top:11px}
+  .stat{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 11px;border-radius:999px;background:var(--chip);border:1px solid var(--chip-border);font-size:11.5px;color:var(--text2);font-weight:550}
+  .stat b{color:var(--text);font-weight:700;font-size:12px}
+  .stat i{width:6px;height:6px;border-radius:50%;display:block}
+
+  .searchrow{display:flex;align-items:center;height:40px;margin-top:10px;padding:0 7px 0 13px;border-radius:999px;background:var(--input-bg);border:1px solid var(--panel-border);gap:8px}
+  .searchrow svg{width:15px;height:15px;color:var(--text3);flex:none}
+  .searchrow span{font-size:13px;color:var(--text3)}
+  .addbtn{margin-left:auto;height:29px;padding:0 13px;border-radius:999px;background:var(--btn-bg);border:1px solid var(--btn-border);display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--text)}
+
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin-top:11px}
+  .card{border-radius:var(--radius-card);background:var(--card);border:1px solid var(--card-border);padding:11px 13px;display:flex;gap:12px;align-items:center;position:relative;min-height:118px;
+    box-shadow:0 6px 18px rgba(0,0,0,.12), inset 0 1px 0 rgba(255,255,255,.14)}
+  body.s2 .card{box-shadow:0 8px 22px rgba(70,90,140,.12), inset 0 1px 0 rgba(255,255,255,.9)}
+  body.s3 .card{box-shadow:none}
+  .card.low{border-color:color-mix(in srgb, var(--bad) 55%, transparent)}
+  .ring{--sz:62px;--th:6px;width:var(--sz);height:var(--sz);border-radius:50%;flex:none;position:relative;display:flex;align-items:center;justify-content:center;
+    background:conic-gradient(var(--col) calc(var(--pct)*1%), var(--ring-track) 0);}
+  .ring::before{content:"";position:absolute;inset:var(--th);border-radius:50%;background:var(--ring-inner);box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
+  .ring span{position:relative;font-size:16px;font-weight:750;letter-spacing:-.02em;color:var(--text);font-variant-numeric:tabular-nums}
+  .ring.big{--sz:86px;--th:8px}
+  .ring.big span{font-size:23px}
+  .cinfo{flex:1;min-width:0;padding-right:14px}
+  .cname{font-size:15px;font-weight:700;letter-spacing:-.015em;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ctype{font-size:11px;color:var(--text3);margin-top:1px}
+  .cstatus{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:550;color:var(--text2);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cstatus i{width:6px;height:6px;border-radius:50%;display:block;flex:none}
+  .spark{height:17px;margin-top:5px}
+  .spark svg{width:100%;height:17px;display:block;overflow:visible}
+  .cupd{font-size:10px;color:var(--text3);text-align:right;margin-top:1px}
+  .cmenu{position:absolute;top:9px;right:10px;width:24px;height:24px;border-radius:50%;background:var(--chip);color:var(--text2);display:flex;align-items:center;justify-content:center;font-size:14px;letter-spacing:1px;line-height:1}
+
+  .bottomrow{display:flex;align-items:center;gap:9px;margin-top:11px}
+  .btn{height:31px;padding:0 13px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--text);background:var(--btn-bg);border:1px solid var(--btn-border);white-space:nowrap}
+  .btn svg{width:13px;height:13px}
+  .btn.primary{background:var(--btn-primary-bg);color:var(--btn-primary-text);border-color:transparent;box-shadow:0 6px 16px rgba(10,110,255,.32)}
+  .btn.danger{color:var(--bad)}
+  .btn.small{height:26px;font-size:11.5px;padding:0 11px}
+  .ready{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text2);margin-left:2px}
+  .ready i{width:7px;height:7px;border-radius:50%;background:var(--good);display:block;box-shadow:0 0 8px var(--good)}
+  .log{margin-top:10px;border-radius:14px;background:var(--log-bg);border:1px solid var(--card-border);padding:8px 12px;font-size:11px;color:var(--text2);flex:1;min-height:0;overflow:hidden}
+  .log b{display:block;font-size:11px;color:var(--text2);font-weight:700;margin-bottom:4px}
+  .log div{line-height:1.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* ---------------- RIGHT COLUMN PANELS ---------------- */
+  .rightcol{flex:1;display:flex;flex-direction:column;gap:14px;min-width:0}
+  .panel{border-radius:var(--radius-panel);background:var(--panel);border:1px solid var(--panel-border);
+    box-shadow:0 18px 44px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.16);backdrop-filter:blur(36px) saturate(170%);
+    padding:14px 16px;overflow:hidden;position:relative}
+  body.s2 .panel{box-shadow:0 18px 44px rgba(70,90,140,.16), inset 0 1px 0 rgba(255,255,255,.9)}
+  body.s3 .panel{box-shadow:0 10px 26px rgba(0,0,0,.3)}
+  .phead{display:flex;align-items:center;gap:10px;margin-bottom:11px;font-size:13.5px;font-weight:700;letter-spacing:-.015em;color:var(--text)}
+  .phead .dots{margin-left:auto;color:var(--text3);font-size:16px;letter-spacing:1px}
+
+  .detailp{height:336px;flex:none}
+  .drow{display:flex;align-items:center;gap:14px}
+  .dtitle{font-size:16px;font-weight:750;letter-spacing:-.02em;color:var(--text);line-height:1.15}
+  .dstatus{display:flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:var(--text);margin-top:6px}
+  .dstatus i{width:7px;height:7px;border-radius:50%;background:var(--good);display:block}
+  .dtype{font-size:11.5px;color:var(--text3);margin-top:2px}
+  .dchips{display:flex;gap:6px;margin-top:9px}
+  .dchip{height:24px;padding:0 9px;border-radius:8px;background:var(--chip);border:1px solid var(--chip-border);display:inline-flex;align-items:center;font-size:10.5px;font-weight:600;color:var(--text2);white-space:nowrap}
+  .dchip b{color:var(--text);margin-left:4px;font-weight:700}
+  .charthead{display:flex;align-items:center;margin-top:10px;font-size:11.5px;font-weight:600;color:var(--text2)}
+  .seg{margin-left:auto;display:inline-flex;padding:2px;border-radius:9px;background:var(--seg-bg);gap:2px}
+  .seg span{padding:3px 9px;border-radius:7px;font-size:11px;font-weight:600;color:var(--text2);line-height:1.2}
+  .seg span.on{background:var(--seg-on-bg);color:var(--seg-on-text);box-shadow:0 1px 4px rgba(0,0,0,.16)}
+  .seg.small span{padding:4px 9px;font-size:10.5px}
+  .chart{margin-top:7px;height:96px;border-radius:14px;background:var(--log-bg);border:1px solid var(--card-border);padding:7px 8px 5px;position:relative}
+  .chart svg{width:100%;height:100%;display:block;overflow:visible}
+  .dbtns{display:flex;gap:7px;margin-top:9px}
+  .dbtns .btn{margin-left:0}
+  .dbtns .btn:last-child{margin-left:auto}
+
+  .settingsp{flex:1;min-height:0}
+  .srows{margin-top:2px}
+  .srow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--card-border);font-size:12.5px;color:var(--text)}
+  .srow:last-child{border-bottom:none;padding-bottom:2px}
+  .srow .lbl{color:var(--text2);font-size:12px}
+  .presets{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+  .chip{padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;color:var(--text2);background:var(--chip);border:1px solid var(--chip-border)}
+  .chip.on{background:var(--accent);color:#fff;border-color:transparent;box-shadow:0 4px 10px color-mix(in srgb, var(--accent) 40%, transparent)}
+  .swatches{display:flex;gap:6px}
+  .swatches i{width:16px;height:16px;border-radius:50%;display:block;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+  .swatches i.sel{box-shadow:0 0 0 2px var(--panel), 0 0 0 4px var(--accent)}
+  .switch{width:34px;height:20px;border-radius:999px;background:var(--switch-off);position:relative;flex:none;display:block}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:none}
+  .switch.on{background:var(--switch-on)}
+  .switch.on::after{left:16px}
+
+  /* ---------------- BOTTOM ROW ---------------- */
+  .row2{display:flex;gap:16px;margin-top:16px;height:212px}
+  .minip{width:560px;flex:none;padding:13px 15px;display:flex;flex-direction:column}
+  .minihead{display:flex;align-items:center;font-size:13px;font-weight:700;letter-spacing:-.015em}
+  .minihead .seg{margin-left:auto}
+  .minitiles{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-top:10px}
+  .mtile{border-radius:16px;background:var(--card);border:1px solid var(--card-border);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:8px 4px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+  .mtile .ring{--sz:46px;--th:5px}
+  .mtile .ring span{font-size:12.5px}
+  .mtile b{font-size:11px;font-weight:650;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .mtile small{font-size:9.5px;color:var(--text3);white-space:nowrap}
+
+  .tbpanel{flex:1;padding:13px 16px;display:flex;flex-direction:column;min-width:0}
+  .tbhead{display:flex;align-items:center;font-size:13px;font-weight:700;letter-spacing:-.015em}
+  .tbhead span{margin-left:auto;font-size:10.5px;font-weight:550;color:var(--text3)}
+  .tbstage{flex:1;margin-top:10px;border-radius:18px;position:relative;overflow:hidden;border:1px solid var(--panel-border);display:flex;align-items:flex-end;padding:0 14px 12px;
+    background:
+      radial-gradient(420px 200px at 18% 0%, rgba(90,120,255,.4), transparent 65%),
+      radial-gradient(380px 200px at 88% 100%, rgba(170,90,255,.34), transparent 62%),
+      linear-gradient(135deg,#0a0e1d,#151a36 55%,#1a1230)}
+  body.s2 .tbstage{background:radial-gradient(420px 200px at 18% 0%, #cfe2ff, transparent 65%),radial-gradient(380px 200px at 88% 100%, #ffd7ec, transparent 62%),linear-gradient(135deg,#eef4ff,#f6efff 55%,#e7f1ff)}
+  .tbbar{width:100%;height:46px;border-radius:13px;display:flex;align-items:center;padding:0 11px;gap:3px;
+    background:rgba(24,26,34,.78);border:1px solid rgba(255,255,255,.13);box-shadow:0 12px 26px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.1);backdrop-filter:blur(28px) saturate(160%)}
+  .tbapps{display:flex;gap:7px;align-items:center;padding-left:4px}
+  .tbapp{width:25px;height:25px;border-radius:8px;display:flex;align-items:center;justify-content:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+  .tbapp svg{width:14px;height:14px}
+  .tbapps .a-start{background:linear-gradient(135deg,#58a6ff,#2f6fe4)}
+  .tbapps .a-search{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.14)}
+  .tbapps .a-folder{background:linear-gradient(135deg,#ffd36b,#f2a12c)}
+  .tbapps .a-browser{background:radial-gradient(circle at 30% 30%,#7dd3fc,#2563eb 55%,#16a34a 80%)}
+  .tbapps .a-bh{background:linear-gradient(135deg,#9a86ff,#5a7dff);box-shadow:0 0 0 2px rgba(122,168,255,.35),0 0 14px rgba(122,168,255,.55)}
+  .tb-spacer{flex:1}
+  .tbtray{display:flex;align-items:center;gap:13px;color:rgba(255,255,255,.84);padding-left:8px}
+  .tbtray svg{width:15px;height:15px;display:block;opacity:.9}
+  .tbtray .lang{font-size:11.5px;font-weight:600}
+  .tbtray .clock{display:flex;flex-direction:column;align-items:flex-end;line-height:1.25;font-size:11px;font-weight:500}
+
+  /* taskbar widget styles */
+  .tw-items{display:flex;align-items:center;gap:12px;white-space:nowrap}
+  .tw-item{display:flex;align-items:center;gap:5px;font-size:12px;font-weight:650;color:#fff;font-variant-numeric:tabular-nums}
+  .tw-item svg{width:16px;height:16px;color:rgba(255,255,255,.92);display:block}
+  .tw-item .bolt{color:#5ee58a}
+  body.s1 .tw-items{padding:6px 14px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.08));border:1px solid rgba(255,255,255,.3);box-shadow:0 8px 20px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.45);backdrop-filter:blur(26px) saturate(190%)}
+  body.s2 .tw-items{padding:6px 14px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.86),rgba(255,255,255,.7));border:1px solid rgba(255,255,255,.95);box-shadow:0 8px 20px rgba(0,0,0,.28), inset 0 1px 0 #fff;backdrop-filter:blur(24px) saturate(180%)}
+  body.s2 .tw-item{color:#1c1c1e}
+  body.s2 .tw-item svg{color:#3a3a3c}
+  body.s2 .tw-item .bolt{color:#34c759}
+  body.s3 .tw-items{padding:6px 15px;border-radius:999px;background:rgba(0,0,0,.92);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 22px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.12)}
+  body.s3 .tw-item.charging{color:#8df0a8}
+  body.s3 .tw-dot{width:5px;height:5px;border-radius:50%;background:#30d158;display:inline-block;margin-right:2px;box-shadow:0 0 7px #30d158}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div>
+      <div class="kicker"><span class="dot"></span>Battery Hub · концепт всего приложения</div>
+      <h1 id="title"></h1>
+      <div class="sub" id="sub"></div>
+    </div>
+    <div class="badge">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M5 8.5c2.5 1.2 4.7 1.2 7 0M5 15.5c2.5-1.2 4.7-1.2 7 0M12 8.5c2.3 1.2 4.5 1.2 7 0M12 15.5c2.3-1.2 4.5-1.2 7 0"/></svg>
+      Apple-style · full app
+    </div>
+  </header>
+
+  <div class="row1">
+    <div class="appwin">
+      <div class="titlebar">
+        <div class="lights"><i class="r"></i><i class="y"></i><i class="g"></i></div>
+        <div class="wtitle">Battery Hub</div>
+        <div class="wctl" id="wctl"></div>
+      </div>
+      <div class="appbody">
+        <div class="ahead">
+          <div class="atile"><svg viewBox="0 0 24 24"><path d="M13.4 2.2 4.8 13.1a.6.6 0 0 0 .5 1h5.1l-.9 7.5a.4.4 0 0 0 .7.3l8.9-11.2a.6.6 0 0 0-.5-1h-5.2l1-7.2a.4.4 0 0 0-.7-.3z"/></svg></div>
+          <div>
+            <h2>Заряд устройств</h2>
+            <p>Батарея мышей, клавиатур, гарнитур и геймпадов — в одном месте</p>
+          </div>
+          <div class="hactions">
+            <span class="pill" id="p-refresh">Обновить</span>
+            <span class="pill">Мини-режим</span>
+            <span class="pill" id="p-settings">Настройки</span>
+            <span class="pill statuspill"><i></i>Готов</span>
+          </div>
+        </div>
+        <div class="chips">
+          <span class="stat"><b>4</b> устройств</span>
+          <span class="stat"><i style="background:var(--good)"></i><b>4</b> в сети</span>
+          <span class="stat"><i style="background:var(--charging)"></i><b>1</b> заряжается</span>
+          <span class="stat"><i style="background:var(--bad)"></i><b>1</b> низкий заряд</span>
+        </div>
+        <div class="searchrow">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="5.5"/><path d="M15.5 15.5 19 19"/></svg>
+          <span>Поиск устройства…</span>
+          <span class="addbtn">＋ Добавить устройство</span>
+        </div>
+        <div class="cards" id="cards"></div>
+        <div class="bottomrow">
+          <span class="btn primary"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg>Проверить заряд</span>
+          <span class="btn">Свернуть в трей</span>
+          <span class="ready"><i></i>Готов к работе · обновлено только что</span>
+        </div>
+        <div class="log">
+          <b>Журнал событий</b>
+          <div>14:02:11&nbsp; «Sony WH-1000XM5»: заряд 18%, низкий заряд</div>
+          <div>14:02:09&nbsp; «Xbox контроллер 1»: заряжается, 93%</div>
+          <div>14:01:52&nbsp; «ATK A9 Air» снова на связи</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rightcol">
+      <div class="panel detailp">
+        <div class="phead"><span>Карточка устройства</span><span class="dots">⋯</span></div>
+        <div class="drow">
+          <div class="ring big" style="--pct:65;--col:var(--good)"><span>65%</span></div>
+          <div>
+            <div class="dtitle">Wireless mouse 8k dongle-L</div>
+            <div class="dstatus"><i></i>Осталось ~57 ч 47 мин</div>
+            <div class="dtype">Мышь · USB</div>
+            <div class="dchips"><span class="dchip">Расход<b>1.1 %/ч</b></span><span class="dchip">Зарядок<b>0</b></span></div>
+          </div>
+        </div>
+        <div class="charthead"><span>История заряда</span><div class="seg"><span>1 ч</span><span>6 ч</span><span class="on">24 ч</span><span>7 дн</span></div></div>
+        <div class="chart">
+          <svg viewBox="0 0 360 80" preserveAspectRatio="none">
+            <defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--good)" stop-opacity=".28"/><stop offset="1" stop-color="var(--good)" stop-opacity="0"/></linearGradient></defs>
+            <g stroke="var(--card-border)" stroke-width="1"><line x1="0" y1="16" x2="360" y2="16"/><line x1="0" y1="40" x2="360" y2="40"/><line x1="0" y1="64" x2="360" y2="64"/></g>
+            <path d="M0 18 L28 20 L52 22 L80 24 L108 27 L136 30 L164 32 L190 35 L218 37 L246 40 L274 43 L302 46 L330 48 L360 51 L360 80 L0 80 Z" fill="url(#cg)"/>
+            <path d="M0 18 L28 20 L52 22 L80 24 L108 27 L136 30 L164 32 L190 35 L218 37 L246 40 L274 43 L302 46 L330 48 L360 51" fill="none" stroke="var(--good)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="360" cy="51" r="3.2" fill="var(--good)" stroke="var(--ring-inner)" stroke-width="1.5"/>
+          </svg>
+        </div>
+        <div class="dbtns"><span class="btn small">Сбросить историю</span><span class="btn small danger">Удалить</span></div>
+      </div>
+
+      <div class="panel settingsp">
+        <div class="phead"><span>Настройки</span><div class="seg small" style="margin-left:auto"><span class="on">Оформление</span><span>Поведение</span><span>Трей</span></div></div>
+        <div class="srows">
+          <div class="srow"><span class="lbl">Пресеты</span><div class="presets"><span class="chip on">Ночь</span><span class="chip">День</span><span class="chip">Изумруд</span><span class="chip">Закат</span><span class="chip">Океан</span></div></div>
+          <div class="srow"><span class="lbl">Цвет акцента</span><div class="swatches">
+            <i class="sel" style="background:conic-gradient(#9a86ff,#6ea8ff,#59d6ff,#b18cff)"></i>
+            <i style="background:linear-gradient(135deg,#59c8ff,#2f7dff)"></i>
+            <i style="background:linear-gradient(135deg,#7ef0c0,#26b487)"></i>
+            <i style="background:linear-gradient(135deg,#ffb37a,#ff6f7d)"></i>
+            <i style="background:linear-gradient(135deg,#ff9ecb,#ff5ca8)"></i>
+            <i style="background:linear-gradient(135deg,#d9dce6,#8c93a8)"></i>
+            <i style="background:linear-gradient(135deg,#ffffff,#d6d9e2)"></i>
+            <i style="background:linear-gradient(135deg,#3c3d46,#101116)"></i>
+          </div></div>
+          <div class="srow"><span>Стекло и размытие</span><span class="switch on"></span></div>
+          <div class="srow"><span>Плавные анимации</span><span class="switch on"></span></div>
+          <div class="srow"><span>Панель задач</span><span class="switch on"></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row2">
+    <div class="panel minip">
+      <div class="minihead">Мини-режим «только кольца»<div class="seg"><span class="on">Кольца</span><span>Обычный вид</span></div></div>
+      <div class="minitiles" id="minitiles"></div>
+    </div>
+    <div class="panel tbpanel">
+      <div class="tbhead">Панель задач<span>в покое сливается с треем · при наведении — стекло</span></div>
+      <div class="tbstage">
+        <div class="tbbar">
+          <div class="tbapps">
+            <div class="tbapp a-start"><svg viewBox="0 0 24 24" fill="#fff"><rect x="4" y="4" width="7" height="7" rx="1.6"/><rect x="13" y="4" width="7" height="7" rx="1.6"/><rect x="4" y="13" width="7" height="7" rx="1.6"/><rect x="13" y="13" width="7" height="7" rx="1.6"/></svg></div>
+            <div class="tbapp a-search"><svg viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="5.5"/><path d="M15.5 15.5 19 19"/></svg></div>
+            <div class="tbapp a-folder"><svg viewBox="0 0 24 24" fill="rgba(255,255,255,.92)"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2.5h7A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10z"/></svg></div>
+            <div class="tbapp a-browser"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><path d="M5 12h14M12 4.5c2.2 2.2 3.2 4.7 3.2 7.5s-1 5.3-3.2 7.5c-2.2-2.2-3.2-4.7-3.2-7.5S9.8 6.7 12 4.5z"/></svg></div>
+            <div class="tbapp a-bh"><svg viewBox="0 0 24 24" fill="#fff"><path d="M13.4 2.2 4.8 13.1a.6.6 0 0 0 .5 1h5.1l-.9 7.5a.4.4 0 0 0 .7.3l8.9-11.2a.6.6 0 0 0-.5-1h-5.2l1-7.2a.4.4 0 0 0-.7-.3z"/></svg></div>
+          </div>
+          <div class="tb-spacer"></div>
+          <div id="twidget"></div>
+          <div class="tbtray">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14.5 6-6 6 6"/></svg>
+            <span class="lang">РУС</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="15" height="11" rx="2"/><path d="M18 8.5h2.5v6H18M8 19.5h8"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3l4.2-3.6v12.2L7 14.5H4z"/><path d="M14.5 9a4.2 4.2 0 0 1 0 6M17 6.5a7.6 7.6 0 0 1 0 11"/></svg>
+            <span class="clock"><span>14:02</span><span>21.12.2026</span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const v = params.get('v') || '1';
+document.body.className = 's' + v;
+
+const META = {
+  1: {
+    title: 'Sonoma Glass',
+    sub: 'Тёмное «жидкое стекло» macOS Sonoma: глубокая сине-фиолетовая сцена, полупрозрачные панели с мягкими бликами, крупные squircle-карточки, кольца в духе Apple Watch, синий системный акцент и стеклянная капсула на панели задач.'
+  },
+  2: {
+    title: 'iOS Light',
+    sub: 'Светлая iOS/iPadOS-эстетика: пастельный «обойный» фон, молочно-белые frosted-панели, мягкие тени, скруглённые карточки, зелёные переключатели и лёгкая стеклянная капсула на панели задач.'
+  },
+  3: {
+    title: 'Pro Graphite',
+    sub: 'Сдержанный «профессиональный» тёмный стиль в духе macOS Pro-приложений: графитовые поверхности, тонкие границы, компактные радиусы, синий акцент и Dynamic Island на панели задач.'
+  }
+};
+
+const IC = {
+  mouse: '<rect x="7.5" y="3.5" width="9" height="17" rx="4.5"/><path d="M12 3.5v5"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6 10.2h.01M9.5 10.2h.01M13 10.2h.01M16.5 10.2h.01M6.5 14h11"/>',
+  headset: '<path d="M4 14.5v-2.3a8 8 0 0 1 16 0v2.3"/><rect x="3" y="13.2" width="4.2" height="7.2" rx="2.1" fill="currentColor" stroke="none"/><rect x="16.8" y="13.2" width="4.2" height="7.2" rx="2.1" fill="currentColor" stroke="none"/>',
+  gamepad: '<path d="M7 7h10a5 5 0 0 1 4.5 7.2l-1 2.2a2 2 0 0 1-3.4.4L15 14H9l-2.1 2.8a2 2 0 0 1-3.4-.4l-1-2.2A5 5 0 0 1 7 7z"/><path d="M8 10.4v3.2M6.4 12h3.2"/><circle cx="15.6" cy="11" r=".85" fill="currentColor" stroke="none"/><circle cx="17.6" cy="13.1" r=".85" fill="currentColor" stroke="none"/>',
+  bolt: '<path d="M13 2 5 13h6l-1 9 8-12h-6l1-8z" fill="currentColor" stroke="none"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/>',
+  settings: '<circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21M5.6 5.6l1.7 1.7M16.7 16.7l1.7 1.7M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7"/>',
+  chev: '<path d="m6 14.5 6-6 6 6"/>',
+  monitor: '<rect x="3" y="4.5" width="15" height="11" rx="2"/><path d="M18 8.5h2.5v6H18M8 19.5h8"/>',
+  volume: '<path d="M4 9.5h3l4.2-3.6v12.2L7 14.5H4z"/><path d="M14.5 9a4.2 4.2 0 0 1 0 6M17 6.5a7.6 7.6 0 0 1 0 11"/>'
+};
+const svg = (name, cls='') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[name]}</svg>`;
+
+document.getElementById('title').textContent = META[v].title;
+document.getElementById('sub').textContent = META[v].sub;
+document.getElementById('wctl').innerHTML = '<span>—</span><span>▢</span><span>✕</span>';
+
+const devices = [
+  { name:'Sony WH-1000XM5', type:'Наушники · Bluetooth', pct:18, col:'var(--bad)', status:'Осталось ~25 ч 25 мин', upd:'обновлено 2 мин назад', low:true, spark:'M0 16 L22 14 L44 13 L66 12 L88 12 L110 11 L132 10 L154 9 L176 8 L198 7', sc:'var(--bad)' },
+  { name:'Logitech MX Keys', type:'Клавиатура · HID++ #1', pct:42, col:'var(--warn)', status:'Осталось ~38 ч 46 мин', upd:'обновлено 40 с назад', low:false, spark:'M0 12 L22 11 L44 10 L66 9 L88 8 L110 7 L132 6 L154 5 L176 4 L198 3', sc:'var(--warn)' },
+  { name:'Wireless mouse 8k dongle-L', type:'Мышь · USB', pct:65, col:'var(--good)', status:'Осталось ~57 ч 47 мин', upd:'обновлено 15 с назад', low:false, spark:'M0 11 L22 10 L44 9 L66 8 L88 7 L110 6 L132 5 L154 4 L176 3 L198 2', sc:'var(--good)' },
+  { name:'Xbox контроллер 1', type:'Геймпад · Xbox', pct:93, col:'var(--charging)', status:'Заряжается · до 100% ~9 мин', upd:'обновлено 23 с назад', low:false, spark:'M0 14 L22 12 L44 10 L66 8 L88 6 L110 5 L132 4 L154 3 L176 2 L198 2', sc:'var(--charging)' }
+];
+
+document.getElementById('cards').innerHTML = devices.map(d => `
+  <div class="card ${d.low?'low':''}">
+    <div class="ring" style="--pct:${d.pct};--col:${d.col}"><span>${d.pct}%</span></div>
+    <div class="cinfo">
+      <div class="cname">${d.name}</div>
+      <div class="ctype">${d.type}</div>
+      <div class="cstatus"><i style="background:${d.sc}"></i>${d.status}</div>
+      <div class="spark"><svg viewBox="0 0 198 18" preserveAspectRatio="none"><path d="${d.spark}" fill="none" stroke="${d.sc}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="cupd">${d.upd}</div>
+    </div>
+    <div class="cmenu">⋯</div>
+  </div>`).join('');
+
+document.getElementById('minitiles').innerHTML = devices.map(d => `
+  <div class="mtile">
+    <div class="ring" style="--pct:${d.pct};--col:${d.col}"><span>${d.pct}%</span></div>
+    <b>${d.name.split(' ').slice(0,2).join(' ')}</b>
+    <small>${d.pct===93?'заряжается':'в сети'}</small>
+  </div>`).join('');
+
+const tw = devices.slice(0,3).map((d,i)=>{
+  const bolt = i === 1 ? svg('bolt','bolt') : '';
+  const dot = (v === '3' && i === 0) ? '<span class="tw-dot"></span>' : '';
+  return `<span class="tw-item ${v==='3'&&i===1?'charging':''}">${dot}${svg(i===0?'mouse':i===1?'gamepad':'headset')}<span>${d.pct}%</span>${bolt}</span>`;
+}).join('');
+document.getElementById('twidget').innerHTML = `<div class="tw-items">${tw}</div>`;
+</script>
+</body>
+</html>

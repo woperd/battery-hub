@@ -524,6 +524,43 @@ pub enum Density {
     Compact,
 }
 
+/// Overall visual language of the interface.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UiStyle {
+    /// Classic Aurora Glass look (dark neon glass, pill controls).
+    Aurora,
+    /// iOS 27 Liquid Glass look: floating translucent capsules, concentric corners, soft depth.
+    #[default]
+    Ios27,
+}
+
+impl UiStyle {
+    pub const ALL: [UiStyle; 2] = [UiStyle::Ios27, UiStyle::Aurora];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            UiStyle::Ios27 => "iOS 27",
+            UiStyle::Aurora => "Aurora Glass",
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn key(self) -> &'static str {
+        match self {
+            UiStyle::Ios27 => "ios27",
+            UiStyle::Aurora => "aurora",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            UiStyle::Ios27 => "Жидкое стекло iOS 27: плавающие капсулы, глубина, настраиваемые цвет и фон",
+            UiStyle::Aurora => "Классический Aurora Glass: тёмное неоновое стекло",
+        }
+    }
+}
+
 /// Accent colour of the interface.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -583,7 +620,9 @@ impl Accent {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Background {
+    /// iOS 27 Liquid wallpaper: soft blurred colour fields and floating glass orbs.
     #[default]
+    Liquid,
     Nebula,
     Aurora,
     Sunset,
@@ -593,7 +632,8 @@ pub enum Background {
 }
 
 impl Background {
-    pub const ALL: [Background; 6] = [
+    pub const ALL: [Background; 7] = [
+        Background::Liquid,
         Background::Nebula,
         Background::Aurora,
         Background::Sunset,
@@ -604,6 +644,7 @@ impl Background {
 
     pub fn label(self) -> &'static str {
         match self {
+            Background::Liquid => "Liquid",
             Background::Nebula => "Туманность",
             Background::Aurora => "Аврора",
             Background::Sunset => "Закат",
@@ -616,6 +657,7 @@ impl Background {
     #[allow(dead_code)]
     pub fn key(self) -> &'static str {
         match self {
+            Background::Liquid => "liquid",
             Background::Nebula => "nebula",
             Background::Aurora => "aurora",
             Background::Sunset => "sunset",
@@ -765,6 +807,8 @@ pub struct Settings {
     pub notify_threshold: u8,
     pub launch_at_login: bool,
     pub start_minimized: bool,
+    /// Overall visual style (iOS 27 Liquid Glass or classic Aurora Glass).
+    pub style: UiStyle,
     /// Accent colour of buttons, chips and highlights.
     pub accent: Accent,
     /// Background scene behind the panels.
@@ -841,8 +885,9 @@ impl Default for Settings {
             notify_threshold: 20,
             launch_at_login: false,
             start_minimized: false,
+            style: UiStyle::Ios27,
             accent: Accent::Aurora,
-            background: Background::Nebula,
+            background: Background::Liquid,
             glass: true,
             particles: true,
             anim_speed: AnimSpeed::Normal,
@@ -1053,5 +1098,31 @@ mod tests {
         s.quiet_start = 5;
         s.quiet_end = 5;
         assert!(!s.is_quiet_at(now));
+    }
+
+    #[test]
+    fn ios27_style_defaults_and_round_trip() {
+        let s = Settings::default();
+        assert_eq!(s.style, UiStyle::Ios27);
+        assert_eq!(s.background, Background::Liquid);
+        assert_eq!(Background::ALL[0], Background::Liquid);
+        assert_eq!(UiStyle::ALL, [UiStyle::Ios27, UiStyle::Aurora]);
+        // Old state files without `style`/`background` migrate to the iOS 27 look and keep the
+        // rest of the user's settings.
+        let old: Settings = serde_json::from_str("{\"accent\":\"ocean\",\"glass\":false}").unwrap();
+        assert_eq!(old.style, UiStyle::Ios27);
+        assert_eq!(old.background, Background::Liquid);
+        assert_eq!(old.accent, Accent::Ocean);
+        assert!(!old.glass);
+        // Serialization keeps the chosen style and background.
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"style\":\"ios27\""), "{json}");
+        assert!(json.contains("\"background\":\"liquid\""), "{json}");
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!((back.style, back.background), (UiStyle::Ios27, Background::Liquid));
+        let mut aurora = s.clone();
+        aurora.style = UiStyle::Aurora;
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&aurora).unwrap()).unwrap();
+        assert_eq!(back.style, UiStyle::Aurora);
     }
 }

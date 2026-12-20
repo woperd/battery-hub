@@ -108,23 +108,25 @@ struct SettingsOutcome {
     import: bool,
 }
 
-/// Built-in appearance presets (theme + accent + background + glass).
+/// Built-in appearance presets (style + theme + accent + background + glass).
 struct ThemePreset {
     name: &'static str,
+    style: UiStyle,
     accent: Accent,
     background: Background,
     glass: bool,
     theme: ThemePref,
 }
 
-const PRESETS: [ThemePreset; 7] = [
-    ThemePreset { name: "Ночь", accent: Accent::Aurora, background: Background::Nebula, glass: true, theme: ThemePref::Dark },
-    ThemePreset { name: "День", accent: Accent::Aurora, background: Background::Nebula, glass: true, theme: ThemePref::Light },
-    ThemePreset { name: "Изумруд", accent: Accent::Emerald, background: Background::Aurora, glass: true, theme: ThemePref::Dark },
-    ThemePreset { name: "Закат", accent: Accent::Sunset, background: Background::Sunset, glass: true, theme: ThemePref::Dark },
-    ThemePreset { name: "Океан", accent: Accent::Ocean, background: Background::Ocean, glass: true, theme: ThemePref::Dark },
-    ThemePreset { name: "Ч/Б", accent: Accent::Black, background: Background::Mono, glass: true, theme: ThemePref::Dark },
-    ThemePreset { name: "Минимал", accent: Accent::Ocean, background: Background::Minimal, glass: false, theme: ThemePref::Dark },
+const PRESETS: [ThemePreset; 8] = [
+    ThemePreset { name: "Ночь", style: UiStyle::Ios27, accent: Accent::Aurora, background: Background::Liquid, glass: true, theme: ThemePref::Dark },
+    ThemePreset { name: "День", style: UiStyle::Ios27, accent: Accent::Aurora, background: Background::Liquid, glass: true, theme: ThemePref::Light },
+    ThemePreset { name: "Изумруд", style: UiStyle::Ios27, accent: Accent::Emerald, background: Background::Liquid, glass: true, theme: ThemePref::Dark },
+    ThemePreset { name: "Закат", style: UiStyle::Ios27, accent: Accent::Sunset, background: Background::Sunset, glass: true, theme: ThemePref::Dark },
+    ThemePreset { name: "Океан", style: UiStyle::Ios27, accent: Accent::Ocean, background: Background::Ocean, glass: true, theme: ThemePref::Dark },
+    ThemePreset { name: "Минимал", style: UiStyle::Ios27, accent: Accent::Ocean, background: Background::Minimal, glass: false, theme: ThemePref::Dark },
+    ThemePreset { name: "Ч/Б", style: UiStyle::Ios27, accent: Accent::Black, background: Background::Mono, glass: true, theme: ThemePref::Dark },
+    ThemePreset { name: "Классика", style: UiStyle::Aurora, accent: Accent::Aurora, background: Background::Nebula, glass: true, theme: ThemePref::Dark },
 ];
 
 /// State of the setup wizard for a device without a known protocol.
@@ -211,7 +213,7 @@ pub struct BatteryHubApp {
     rename: Option<(String, String)>,
 
     wanted_dirty: bool,
-    theme_key: (ThemePref, bool, Accent, Background, bool),
+    theme_key: (ThemePref, UiStyle, bool, Accent, Background, bool),
     last_interval_sent: u64,
     quitting: bool,
     notify_state: HashMap<String, NotifyState>,
@@ -571,7 +573,7 @@ impl BatteryHubApp {
             selected: None,
             rename: None,
             wanted_dirty: false,
-            theme_key: (settings.theme, dark, settings.accent, settings.background, settings.glass),
+            theme_key: (settings.theme, settings.style, dark, settings.accent, settings.background, settings.glass),
             quitting: false,
             notify_state: HashMap::new(),
             detail_span: DetailSpan::H24,
@@ -652,8 +654,15 @@ impl BatteryHubApp {
                     _ => Accent::Aurora,
                 };
             }
+            if let Ok(v) = std::env::var("BH_STYLE") {
+                app.state.settings.style = match v.as_str() {
+                    "aurora" => UiStyle::Aurora,
+                    _ => UiStyle::Ios27,
+                };
+            }
             if let Ok(v) = std::env::var("BH_BG") {
                 app.state.settings.background = match v.as_str() {
+                    "liquid" => Background::Liquid,
                     "aurora" => Background::Aurora,
                     "sunset" => Background::Sunset,
                     "ocean" => Background::Ocean,
@@ -760,6 +769,9 @@ impl BatteryHubApp {
         self.push_log("Демо-режим: показаны примеры устройств".into());
         self.push_log("«Wireless mouse 8k dongle-L»: заряд 65%".into());
         self.push_log("«Sony WH-1000XM5»: заряд 18%, низкий заряд".into());
+        // Demo data is ready immediately (keeps design screenshots deterministic in fast release builds).
+        self.polling = false;
+        self.last_scan_at = Some(now_ts);
         self.update_tray();
     }
 
@@ -896,7 +908,7 @@ impl BatteryHubApp {
         // The glass panel is tinted with the active accent colour (as are the rest of the UI).
         let (c1, c2, _) = theme::vivid_colors(self.state.settings.accent);
         let m = theme::mix(c1, c2, 0.5);
-        crate::win::taskbar::set_data(enabled, items, [m.r(), m.g(), m.b()]);
+        crate::win::taskbar::set_data(enabled, items, [m.r(), m.g(), m.b()], self.state.settings.style);
     }
 
     /// How long until one of the "updated N ago" labels can change. Used when the window is not
@@ -1511,11 +1523,16 @@ impl BatteryHubApp {
 
     fn search_row(&mut self, ui: &mut Ui, pal: &Palette, ctx: &egui::Context) {
         let lang = self.state.settings.language;
-        Frame::NONE
+        let radius = if pal.is_ios { 25 } else { 18 };
+        let mut frame = Frame::NONE
             .fill(pal.panel_hi_fill)
             .stroke(Stroke::new(1.0, pal.panel_stroke))
-            .corner_radius(CornerRadius::same(18))
-            .inner_margin(Margin::symmetric(18, 7))
+            .corner_radius(CornerRadius::same(radius))
+            .inner_margin(Margin::symmetric(18, 7));
+        if pal.is_ios {
+            frame = frame.shadow(widgets::card_shadow(pal));
+        }
+        let resp = frame
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let (ir, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
@@ -1540,6 +1557,7 @@ impl BatteryHubApp {
                     });
                 });
             });
+        widgets::paint_glass_rim(ui.painter(), resp.response.rect, radius, pal);
     }
 
     fn visible_order(&self) -> Vec<usize> {
@@ -1706,11 +1724,15 @@ impl BatteryHubApp {
 
         let _ = ui.allocate_ui_with_layout(Vec2::new(card_w, card_h), Layout::top_down(Align::Min), |ui| {
             let stroke_col = if low { theme::fade(pal.bad, 0.55) } else { pal.panel_stroke };
-            Frame::NONE
+            let mut frame = Frame::NONE
                 .fill(pal.panel_fill)
                 .stroke(Stroke::new(1.0, stroke_col))
-                .corner_radius(CornerRadius::same(18))
-                .inner_margin(Margin::same(14))
+                .corner_radius(CornerRadius::same(pal.radius_card))
+                .inner_margin(Margin::same(14));
+            if pal.is_ios {
+                frame = frame.shadow(widgets::card_shadow(pal));
+            }
+            frame
                 .show(ui, |ui| {
                     ui.set_width(card_w - 28.0);
                     ui.set_min_height(card_h - 28.0);
@@ -1848,11 +1870,12 @@ impl BatteryHubApp {
                 })
         });
 
+        widgets::paint_glass_rim(ui.painter(), card_rect, pal.radius_card, pal);
         let resp = if card_click.hovered() {
             ui.painter().rect_stroke(
                 card_rect.shrink(0.5),
-                CornerRadius::same(18),
-                Stroke::new(1.0, theme::fade(pal.accent, 0.55)),
+                CornerRadius::same(pal.radius_card),
+                Stroke::new(if pal.is_ios { 1.6 } else { 1.0 }, theme::fade(pal.accent, 0.62)),
                 StrokeKind::Inside,
             );
             card_click.on_hover_cursor(CursorIcon::PointingHand)
@@ -1890,18 +1913,36 @@ impl BatteryHubApp {
         let lang = self.state.settings.language;
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
         let label_w = 84.0;
+        Self::settings_section(ui, pal, i18n::tr(lang, "Стиль"));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
+            for st in UiStyle::ALL {
+                let active = self.state.settings.style == st;
+                if widgets::radio_chip(ui, pal, active, st.label())
+                    .on_hover_text(i18n::tr(lang, st.hint()))
+                    .clicked()
+                    && !active
+                {
+                    self.state.settings.style = st;
+                    out.changed = true;
+                }
+            }
+        });
+        ui.add_space(1.0);
         Self::settings_section(ui, pal, i18n::tr(lang, "Пресеты"));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
             for p in &PRESETS {
                 let s = &self.state.settings;
-                let active = s.accent == p.accent && s.background == p.background && s.glass == p.glass && s.theme == p.theme;
+                let active =
+                    s.style == p.style && s.accent == p.accent && s.background == p.background && s.glass == p.glass && s.theme == p.theme;
                 if widgets::radio_chip(ui, pal, active, i18n::tr(lang, p.name))
-                    .on_hover_text(i18n::tr(lang, "Готовая комбинация темы, акцента, фона и стекла"))
+                    .on_hover_text(i18n::tr(lang, "Готовая комбинация стиля, темы, акцента, фона и стекла"))
                     .clicked()
                     && !active
                 {
                     let s = &mut self.state.settings;
+                    s.style = p.style;
                     s.accent = p.accent;
                     s.background = p.background;
                     s.glass = p.glass;
@@ -1947,7 +1988,7 @@ impl BatteryHubApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
             for bg in Background::ALL {
-                if widgets::bg_thumb(ui, pal, self.state.settings.background == bg, bg, pal.dark, self.state.settings.accent, i18n::tr(lang, bg.label())).clicked()
+                if widgets::bg_thumb(ui, pal, self.state.settings.background == bg, self.state.settings.style, bg, pal.dark, self.state.settings.accent, i18n::tr(lang, bg.label())).clicked()
                     && self.state.settings.background != bg
                 {
                     self.state.settings.background = bg;
@@ -2525,14 +2566,17 @@ impl BatteryHubApp {
         let mut close = false;
         let mut out = SettingsOutcome::default();
         let lang = self.state.settings.language;
-        egui::Window::new(i18n::tr(lang, "Настройки"))
+        let mut win = egui::Window::new(i18n::tr(lang, "Настройки"))
             .id(egui::Id::unique("bh_settings_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_width(880.0)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0]);
+        if pal.is_ios {
+            win = win.frame(widgets::window_frame(pal));
+        }
+        let shown = win.show(ctx, |ui| {
                 ui.set_min_width(860.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -2555,7 +2599,7 @@ impl BatteryHubApp {
                 Frame::NONE
                     .fill(pal.nested_fill)
                     .stroke(Stroke::new(1.0, pal.nested_stroke))
-                    .corner_radius(CornerRadius::same(16))
+                    .corner_radius(CornerRadius::same(if pal.is_ios { 20 } else { 16 }))
                     .inner_margin(Margin::symmetric(18, 14))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -2583,6 +2627,9 @@ impl BatteryHubApp {
                         });
                     });
             });
+        if let Some(r) = shown {
+            widgets::paint_window_rim(ctx, r.response.rect, pal);
+        }
         if close || !open {
             self.show_settings = false;
         }
@@ -2634,11 +2681,15 @@ impl BatteryHubApp {
 
     fn log_panel(&mut self, ui: &mut Ui, pal: &Palette) {
         let lang = self.state.settings.language;
-        Frame::NONE
+        let mut frame = Frame::NONE
             .fill(pal.panel_fill)
             .stroke(Stroke::new(1.0, pal.panel_stroke))
-            .corner_radius(CornerRadius::same(18))
-            .inner_margin(Margin::symmetric(16, 11))
+            .corner_radius(CornerRadius::same(pal.radius_panel))
+            .inner_margin(Margin::symmetric(16, 11));
+        if pal.is_ios {
+            frame = frame.shadow(widgets::card_shadow(pal));
+        }
+        let outer = frame
             .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
@@ -2646,7 +2697,7 @@ impl BatteryHubApp {
             Frame::NONE
                 .fill(pal.nested_fill)
                 .stroke(Stroke::new(1.0, pal.nested_stroke))
-                .corner_radius(CornerRadius::same(12))
+                .corner_radius(CornerRadius::same(if pal.is_ios { 14 } else { 12 }))
                 .inner_margin(Margin::symmetric(12, 6))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -2670,6 +2721,7 @@ impl BatteryHubApp {
                         });
                 });
         });
+        widgets::paint_glass_rim(ui.painter(), outer.response.rect, pal.radius_panel, pal);
     }
 
     // ---- windows ----
@@ -2686,13 +2738,16 @@ impl BatteryHubApp {
         let polling = self.polling;
         let lang = self.state.settings.language;
 
-        egui::Window::new(i18n::tr(lang, "Добавить устройство"))
+        let mut win = egui::Window::new(i18n::tr(lang, "Добавить устройство"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_width(560.0)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0]);
+        if pal.is_ios {
+            win = win.frame(widgets::window_frame(pal));
+        }
+        let shown = win.show(ctx, |ui| {
                 ui.set_min_width(540.0);
                 ui.label(
                     RichText::new(i18n::tr(lang, "Поддерживаются устройства Logitech (HID++), Bluetooth-устройства, заряд которых видит Windows, и геймпады Xbox."))
@@ -2868,6 +2923,9 @@ impl BatteryHubApp {
                     );
                 });
             });
+        if let Some(r) = shown {
+            widgets::paint_window_rim(ctx, r.response.rect, pal);
+        }
 
         if refresh_clicked {
             self.refresh(ctx);
@@ -2903,14 +2961,17 @@ impl BatteryHubApp {
         let (status_text, status_color) = self.status_of(&dev, pal);
         let time = ctx.input(|i| i.time) as f32;
 
-        egui::Window::new(dev.display_name().to_string())
+        let mut win = egui::Window::new(dev.display_name().to_string())
             .id(egui::Id::unique("bh_detail_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_width(540.0)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0]);
+        if pal.is_ios {
+            win = win.frame(widgets::window_frame(pal));
+        }
+        let shown = win.show(ctx, |ui| {
                 ui.set_min_width(520.0);
                 ui.horizontal(|ui| {
                     // Big ring.
@@ -3256,6 +3317,9 @@ impl BatteryHubApp {
                         .color(pal.text_muted),
                 );
             });
+        if let Some(r) = shown {
+            widgets::paint_window_rim(ctx, r.response.rect, pal);
+        }
 
         if let Some(t) = threshold_change {
             if let Some(d) = self.state.devices.iter_mut().find(|d| d.id == id) {
@@ -3299,14 +3363,17 @@ impl BatteryHubApp {
         let mut cancel_clicked = false;
         let lang = self.state.settings.language;
 
-        egui::Window::new(i18n::tr(lang, "Настройка устройства"))
+        let mut win = egui::Window::new(i18n::tr(lang, "Настройка устройства"))
             .id(egui::Id::unique("bh_wizard_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_width(630.0)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0]);
+        if pal.is_ios {
+            win = win.frame(widgets::window_frame(pal));
+        }
+        let shown = win.show(ctx, |ui| {
                 ui.set_min_width(600.0);
                 ui.label(widgets::strong(w.device_name.clone(), 17.0, pal.text));
                 ui.label(
@@ -3400,6 +3467,9 @@ impl BatteryHubApp {
                     }
                 });
             });
+        if let Some(r) = shown {
+            widgets::paint_window_rim(ctx, r.response.rect, pal);
+        }
 
         if cancel_clicked {
             open = false;
@@ -3432,14 +3502,17 @@ impl BatteryHubApp {
             .map(|d| d.name.clone())
             .unwrap_or_default();
 
-        egui::Window::new(i18n::tr(lang, "Переименовать устройство"))
+        let mut win = egui::Window::new(i18n::tr(lang, "Переименовать устройство"))
             .id(egui::Id::unique("bh_rename_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_width(380.0)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0]);
+        if pal.is_ios {
+            win = win.frame(widgets::window_frame(pal));
+        }
+        let shown = win.show(ctx, |ui| {
                 ui.set_min_width(360.0);
                 ui.label(RichText::new(i18n::tr(lang, "Новое имя карточки")).size(13.0).color(pal.text_muted));
                 let edit = egui::TextEdit::singleline(&mut name)
@@ -3463,6 +3536,9 @@ impl BatteryHubApp {
                     ui.label(RichText::new(i18n::tr(lang, "Пустое имя вернёт исходное название")).size(11.5).color(pal.text_muted));
                 });
             });
+        if let Some(r) = shown {
+            widgets::paint_window_rim(ctx, r.response.rect, pal);
+        }
 
         if commit {
             self.rename_device(&id, &name);
@@ -3498,11 +3574,15 @@ impl BatteryHubApp {
                     let (status_text, _) = self.status_of(&dev, pal);
                     let low = dev.last.map(|r| r.capacity <= dev.threshold(thr) && !r.is_charging() && dev.connected).unwrap_or(false);
                     let stroke_col = if low { theme::fade(pal.bad, 0.6) } else { pal.panel_stroke };
-                    let resp = Frame::NONE
+                    let mut tile_frame = Frame::NONE
                         .fill(pal.panel_fill)
                         .stroke(Stroke::new(1.0, stroke_col))
-                        .corner_radius(CornerRadius::same(18))
-                        .inner_margin(Margin::same(12))
+                        .corner_radius(CornerRadius::same(pal.radius_card))
+                        .inner_margin(Margin::same(12));
+                    if pal.is_ios {
+                        tile_frame = tile_frame.shadow(widgets::card_shadow(pal));
+                    }
+                    let tile_inner = tile_frame
                         .show(ui, |ui| {
                             ui.set_width(tile_w - 24.0);
                             ui.vertical_centered(|ui| {
@@ -3537,9 +3617,9 @@ impl BatteryHubApp {
                                 ui.add(egui::Label::new(widgets::strong(truncate_chars(dev.display_name(), 20), 13.5, if dev.connected { pal.text } else { pal.text_secondary })).truncate());
                                 ui.add(egui::Label::new(RichText::new(truncate_chars(&status_text, 26)).size(11.5).color(pal.text_muted)).truncate());
                             });
-                        })
-                        .response
-                        .interact(Sense::click());
+                        });
+                    widgets::paint_glass_rim(ui.painter(), tile_inner.response.rect, pal.radius_card, pal);
+                    let resp = tile_inner.response.interact(Sense::click());
                     let tile_label = format!("{} — {}%", dev.display_name(), dev.last.map(|r| r.capacity).unwrap_or(0));
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, &tile_label));
                     let _ = now_ts;
@@ -3584,6 +3664,10 @@ impl BatteryHubApp {
         let lang = self.state.settings.language;
         let rect = ui.allocate_exact_size(Vec2::new(ui.available_width(), TITLE_BAR_HEIGHT), Sense::hover()).0;
         let painter = ui.painter().clone();
+        if pal.is_ios {
+            self.ios_title_bar(ui, &painter, rect, pal, ctx);
+            return;
+        }
         // Translucent glass strip in the same palette as the panels, with a hairline separator.
         painter.rect_filled(rect, 0.0, pal.panel_hi_fill);
         painter.line_segment(
@@ -3649,6 +3733,64 @@ impl BatteryHubApp {
         }
     }
 
+    /// iOS 27 title bar: transparent strip over the wallpaper, round traffic-light buttons on the
+    /// left (close / minimize / zoom), centered title and the rest of the bar drags the window.
+    fn ios_title_bar(&mut self, ui: &mut Ui, painter: &egui::Painter, rect: Rect, pal: &Palette, ctx: &egui::Context) {
+        let lang = self.state.settings.language;
+        painter.line_segment(
+            [rect.left_bottom(), rect.right_bottom()],
+            Stroke::new(1.0, theme::fade(pal.panel_stroke, 0.45)),
+        );
+        let cy = rect.center().y;
+        let close_c = Pos2::new(rect.left() + 24.0, cy);
+        let min_c = Pos2::new(rect.left() + 46.0, cy);
+        let max_c = Pos2::new(rect.left() + 68.0, cy);
+        // Everything right of the traffic lights drags the window; double click toggles maximize.
+        let drag_rect = Rect::from_min_max(Pos2::new(rect.left() + 88.0, rect.top()), rect.max);
+        let drag = ui.interact(drag_rect, ui.scope_id().with("bh_title_drag"), Sense::click_and_drag());
+        if drag.drag_started() {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        if drag.double_clicked() {
+            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+        }
+        // Centered window title, like the iOS/macOS unified toolbar.
+        let title = painter.layout_no_wrap("Battery Hub".to_string(), theme::font_bold(14.0), pal.text);
+        painter.galley(
+            Pos2::new(rect.center().x - title.size().x * 0.5, cy - title.size().y * 0.5),
+            title,
+            pal.text,
+        );
+
+        let close_label = i18n::tr(lang, "Закрыть");
+        if widgets::traffic_light(ui, close_c, widgets::TrafficLight::Close, close_label)
+            .on_hover_text(close_label)
+            .clicked()
+        {
+            self.close_clicked(ctx);
+        }
+        let minimize_label = i18n::tr(lang, "Свернуть");
+        if widgets::traffic_light(ui, min_c, widgets::TrafficLight::Minimize, minimize_label)
+            .on_hover_text(minimize_label)
+            .clicked()
+        {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        }
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let (max_light, max_label) = if maximized {
+            (widgets::TrafficLight::Restore, i18n::tr(lang, "Восстановить"))
+        } else {
+            (widgets::TrafficLight::Maximize, i18n::tr(lang, "Развернуть"))
+        };
+        if widgets::traffic_light(ui, max_c, max_light, max_label)
+            .on_hover_text(max_label)
+            .clicked()
+        {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+        }
+    }
+
     pub(crate) fn logic_tick(&mut self, ctx: &egui::Context) {
         self.handle_tray(ctx);
         // Started at login / with "start minimized": stay in the tray if the icon exists.
@@ -3708,12 +3850,12 @@ impl BatteryHubApp {
 
         // Theme (re-applied when the preference, system theme, accent, background or glass changes).
         let dark = theme::is_dark(&ctx, settings.theme);
-        let theme_key = (settings.theme, dark, settings.accent, settings.background, settings.glass);
+        let theme_key = (settings.theme, settings.style, dark, settings.accent, settings.background, settings.glass);
         if self.theme_key != theme_key {
             theme::apply(&ctx, &settings);
             self.theme_key = theme_key;
         }
-        let pal = theme::palette_for(dark, settings.accent, settings.background, settings.glass);
+        let pal = theme::palette_for(settings.style, dark, settings.accent, settings.background, settings.glass);
 
         // Ctrl+, toggles the Settings window; F5 refreshes; Ctrl+M toggles the mini dashboard;
         // Esc closes the topmost window; Delete hides the device opened in the detail window.
@@ -3927,7 +4069,7 @@ mod ui_tests {
             let (evt_tx, evt_rx) = std::sync::mpsc::channel();
             let waker: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
             let state = PersistedState::default();
-            let theme_key = (state.settings.theme, false, state.settings.accent, state.settings.background, state.settings.glass);
+            let theme_key = (state.settings.theme, state.settings.style, false, state.settings.accent, state.settings.background, state.settings.glass);
             let mut app = Self {
                 last_interval_sent: state.settings.poll_interval_sec,
                 state,
@@ -4127,16 +4269,21 @@ mod ui_tests {
     fn settings_look_tab_buttons() {
         let mut h = harness(BatteryHubApp::new_headless());
         open_settings(&mut h);
-        // Presets: every preset sets theme + accent + background + glass.
+        // Presets: every preset sets style + theme + accent + background + glass.
         for p in &PRESETS {
             click_role_ranked(&mut h, Role::RadioButton, p.name, 0);
             let s = &h.state().state.settings;
             assert_eq!(
-                (s.theme, s.accent, s.background, s.glass),
-                (p.theme, p.accent, p.background, p.glass),
+                (s.style, s.theme, s.accent, s.background, s.glass),
+                (p.style, p.theme, p.accent, p.background, p.glass),
                 "пресет «{}»",
                 p.name
             );
+        }
+        // Visual style radios: iOS 27 Liquid Glass (default) and classic Aurora Glass.
+        for (st, label) in [(UiStyle::Aurora, "Aurora Glass"), (UiStyle::Ios27, "iOS 27")] {
+            click_radio(&mut h, label);
+            assert_eq!(h.state().state.settings.style, st, "стиль {label}");
         }
         // Theme radios.
         for (pref, label) in [
@@ -4168,6 +4315,7 @@ mod ui_tests {
                 Background::Minimal => 1,
                 Background::Mono => 1,
                 Background::Nebula => 0,
+                Background::Liquid => 0,
             };
             click_role_ranked(&mut h, Role::RadioButton, label, rank);
             assert_eq!(h.state().state.settings.background, bg, "фон {label}");
