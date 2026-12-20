@@ -789,6 +789,8 @@ pub struct Settings {
     pub tray_menu_refresh: bool,
     /// Tray menu: list the devices with their charge.
     pub tray_menu_devices: bool,
+    /// Show device icons and percentages in a small panel on the taskbar next to the clock.
+    pub taskbar_widget: bool,
     /// Forecast notifications ("will run out in 30 min", "will be full in 15 min").
     pub forecast_notify: bool,
     /// Quiet hours: suppress notification toasts in the time window below.
@@ -851,6 +853,7 @@ impl Default for Settings {
             tray_hide_offline: false,
             tray_menu_refresh: true,
             tray_menu_devices: true,
+            taskbar_widget: true,
             forecast_notify: true,
             quiet_hours: false,
             quiet_start: 23,

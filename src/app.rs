@@ -593,6 +593,9 @@ impl BatteryHubApp {
             backup_dir: None,
         };
         apply_dwm_window_style();
+        if !app.demo && app.screenshot.is_none() && !app.test_hide {
+            crate::win::taskbar::start(app.waker.clone());
+        }
         app.push_log("Приложение запущено".into());
         app.push_log("Опрашиваю подключённые устройства…".into());
         if demo {
@@ -864,6 +867,33 @@ impl BatteryHubApp {
 
     fn mark_wanted_dirty(&mut self) {
         self.wanted_dirty = true;
+    }
+
+    /// Devices (in the chosen order) shown in the taskbar panel: visible cards with a reading.
+    fn taskbar_items_for(&self) -> Vec<crate::win::taskbar::TaskbarItem> {
+        let order = self.visible_order();
+        order
+            .into_iter()
+            .filter_map(|i| {
+                let d = &self.state.devices[i];
+                if d.hidden {
+                    return None;
+                }
+                let r = d.last?;
+                Some(crate::win::taskbar::TaskbarItem {
+                    kind: d.kind,
+                    capacity: r.capacity,
+                    charging: r.is_charging() && d.connected,
+                })
+            })
+            .collect()
+    }
+
+    /// Push the current visible devices (in the chosen order) to the taskbar panel.
+    fn sync_taskbar(&mut self) {
+        let enabled = self.state.settings.taskbar_widget;
+        let items = self.taskbar_items_for();
+        crate::win::taskbar::set_data(enabled, items);
     }
 
     /// How long until one of the "updated N ago" labels can change. Used when the window is not
@@ -1183,8 +1213,8 @@ impl BatteryHubApp {
                         if !charging && r.capacity <= threshold {
                             if !st.low_notified && !quiet {
                                 toasts.push((
-                                    i18n::fmt(lang, "«{}»: низкий заряд", &[&name]),
-                                    i18n::fmt(lang, "Осталось {}%. Подключите устройство к зарядке.", &[&r.capacity.to_string()]),
+                                    i18n::fmt(lang, "Низкий заряд: {} — {}%", &[&name, &r.capacity.to_string()]),
+                                    i18n::tr(lang, "Подключите устройство к зарядке.").to_string(),
                                 ));
                                 st.low_notified = true;
                             }
@@ -2362,6 +2392,25 @@ impl BatteryHubApp {
         });
         ui.label(
             RichText::new(i18n::tr(lang, "В меню трея всегда есть «Открыть Battery Hub», «Настройки…» и «Выход»."))
+                .size(12.0)
+                .color(pal.text_muted),
+        );
+
+        ui.add_space(4.0);
+        Self::settings_section(ui, pal, i18n::tr(lang, "Панель задач"));
+        ui.horizontal(|ui| {
+            Self::settings_label(ui, pal, i18n::tr(lang, "Показывать заряд на панели задач"), label_w);
+            for (on, label) in [(true, i18n::tr(lang, "Вкл")), (false, i18n::tr(lang, "Выкл"))] {
+                if widgets::radio_chip(ui, pal, self.state.settings.taskbar_widget == on, label).clicked()
+                    && self.state.settings.taskbar_widget != on
+                {
+                    self.state.settings.taskbar_widget = on;
+                    out.changed = true;
+                }
+            }
+        });
+        ui.label(
+            RichText::new(i18n::tr(lang, "Заряд устройств рядом с часами; клик по панели открывает Battery Hub."))
                 .size(12.0)
                 .color(pal.text_muted),
         );
@@ -3620,6 +3669,10 @@ impl BatteryHubApp {
                 self.open_wizard(&id);
             }
         }
+        if crate::win::taskbar::take_clicked() {
+            self.show_window(ctx);
+        }
+        self.sync_taskbar();
         if self.hidden_flag.load(Ordering::Relaxed) {
             // Release the pages touched during this background pass; the poller thread repeats
             // this every couple of seconds while hidden.
@@ -5117,6 +5170,30 @@ mod ui_tests {
         assert!(!h.state().state.settings.tray_menu_devices);
         click_role_ranked(&mut h, Role::RadioButton, "Вкл", 1);
         assert!(h.state().state.settings.tray_menu_devices);
+        // Taskbar panel toggle (3rd "Вкл"/"Выкл" pair in the Tray tab).
+        assert!(h.state().state.settings.taskbar_widget);
+        click_role_ranked(&mut h, Role::RadioButton, "Выкл", 2);
+        assert!(!h.state().state.settings.taskbar_widget);
+        click_role_ranked(&mut h, Role::RadioButton, "Вкл", 2);
+        assert!(h.state().state.settings.taskbar_widget);
         close_settings(&mut h);
+    }
+
+    #[test]
+    fn taskbar_panel_gets_visible_devices_in_order() {
+        let mut app = BatteryHubApp::new_headless();
+        // Hide one demo device and give another one a known charging state.
+        app.state.devices[0].hidden = true; // mouse 65% (hidden → not in the panel)
+        let items = app.taskbar_items_for();
+        // 3 visible devices with readings: Sony 18, Logitech 42, Xbox 93 (charging), sorted by urgency.
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].capacity, 18);
+        assert_eq!(items[0].kind, DeviceKind::Headset);
+        assert_eq!(items[1].capacity, 42);
+        assert_eq!(items[2].capacity, 93);
+        assert!(items[2].charging);
+        // A device without any reading yet is skipped.
+        app.state.devices[1].last = None;
+        assert_eq!(app.taskbar_items_for().len(), 2);
     }
 }
