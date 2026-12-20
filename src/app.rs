@@ -893,7 +893,10 @@ impl BatteryHubApp {
     fn sync_taskbar(&mut self) {
         let enabled = self.state.settings.taskbar_widget;
         let items = self.taskbar_items_for();
-        crate::win::taskbar::set_data(enabled, items);
+        // The glass panel is tinted with the active accent colour (as are the rest of the UI).
+        let (c1, c2, _) = theme::vivid_colors(self.state.settings.accent);
+        let m = theme::mix(c1, c2, 0.5);
+        crate::win::taskbar::set_data(enabled, items, [m.r(), m.g(), m.b()]);
     }
 
     /// How long until one of the "updated N ago" labels can change. Used when the window is not

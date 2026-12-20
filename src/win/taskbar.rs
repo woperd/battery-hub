@@ -1,10 +1,10 @@
-//! Taskbar charge panel: a small borderless, always-on-top, click-through-free window docked to the
+//! Taskbar charge panel: a small glass-styled, borderless, always-on-top window docked to the
 //! taskbar just left of the system tray. It shows each device's kind icon and percentage right next
-//! to the clock (lightweight GDI painting, no UI loop; redrawn only when readings change).
-//!
-//! Clicking the panel opens the main Battery Hub window.
+//! to the clock (crisp per-pixel alpha glass via GDI+ into a layered window; no UI loop, redrawn
+//! only when readings/taskbar geometry change). Clicking the panel opens the main Battery Hub window.
 
 use crate::model::DeviceKind;
+use std::cell::OnceCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -33,6 +33,22 @@ struct Point {
 struct Size {
     cx: i32,
     cy: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PointF {
+    x: f32,
+    y: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct RectF {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
 }
 
 #[repr(C)]
@@ -72,9 +88,56 @@ struct WndClassExW {
     h_icon_sm: Handle,
 }
 
+#[repr(C)]
+struct BlendFunction {
+    blend_op: u8,
+    blend_flags: u8,
+    source_constant_alpha: u8,
+    alpha_format: u8,
+}
+
+#[repr(C)]
+struct BitmapInfoHeader {
+    bi_size: u32,
+    bi_width: i32,
+    bi_height: i32,
+    bi_planes: u16,
+    bi_bit_count: u16,
+    bi_compression: u32,
+    bi_size_image: u32,
+    bi_x_pels_per_meter: i32,
+    bi_y_pels_per_meter: i32,
+    bi_clr_used: u32,
+    bi_clr_important: u32,
+}
+
+#[repr(C)]
+struct BitmapInfo {
+    header: BitmapInfoHeader,
+    colors: [u32; 1],
+}
+
+#[repr(C)]
+struct StartupInput {
+    version: u32,
+    debug_callback: *mut c_void,
+    suppress_background_thread: i32,
+    suppress_external_codecs: i32,
+}
+
+#[repr(C)]
+struct TrackMouseEventData {
+    cb_size: u32,
+    flags: u32,
+    hwnd_track: Hwnd,
+    hover_time: u32,
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleW(name: *const u16) -> Handle;
+    fn LoadLibraryW(name: *const u16) -> Handle;
+    fn GetProcAddress(module: Handle, name: *const u8) -> *mut c_void;
 }
 
 #[link(name = "user32")]
@@ -101,58 +164,43 @@ unsafe extern "system" {
     fn PostMessageW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> i32;
     fn PostQuitMessage(code: i32);
     fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
-    fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
     fn FindWindowW(class_name: *const u16, window_name: *const u16) -> Hwnd;
     fn FindWindowExW(parent: Hwnd, after: Hwnd, class_name: *const u16, window_name: *const u16) -> Hwnd;
     fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
     fn SetTimer(hwnd: Hwnd, id: usize, ms: u32, proc: Option<unsafe extern "system" fn(Hwnd, u32, usize, u32)>) -> usize;
-    fn SetWindowRgn(hwnd: Hwnd, rgn: Handle, redraw: i32) -> i32;
     fn BeginPaint(hwnd: Hwnd, ps: *mut PaintStruct) -> Handle;
     fn EndPaint(hwnd: Hwnd, ps: *const PaintStruct) -> i32;
-    fn InvalidateRect(hwnd: Hwnd, rect: *const Rect, erase: i32) -> i32;
-    fn UpdateWindow(hwnd: Hwnd) -> i32;
     fn GetDC(hwnd: Hwnd) -> Handle;
     fn ReleaseDC(hwnd: Hwnd, hdc: Handle) -> i32;
+    fn TrackMouseEvent(data: *mut TrackMouseEventData) -> i32;
+    fn UpdateLayeredWindow(
+        hwnd: Hwnd,
+        hdc_dst: Handle,
+        dst: *const Point,
+        size: *const Size,
+        hdc_src: Handle,
+        src: *const Point,
+        key: u32,
+        blend: *const BlendFunction,
+        flags: u32,
+    ) -> i32;
 }
 
 #[link(name = "gdi32")]
 unsafe extern "system" {
-    fn CreateFontW(
-        height: i32,
-        width: i32,
-        escapement: i32,
-        orientation: i32,
-        weight: i32,
-        italic: u32,
-        underline: u32,
-        strike_out: u32,
-        charset: u32,
-        out_precision: u32,
-        clip_precision: u32,
-        quality: u32,
-        pitch_and_family: u32,
-        face: *const u16,
-    ) -> Handle;
+    fn CreateCompatibleDC(hdc: Handle) -> Handle;
+    fn DeleteDC(hdc: Handle) -> i32;
     fn SelectObject(hdc: Handle, obj: Handle) -> Handle;
     fn DeleteObject(obj: Handle) -> i32;
-    fn CreateCompatibleDC(hdc: Handle) -> Handle;
-    fn CreateCompatibleBitmap(hdc: Handle, w: i32, h: i32) -> Handle;
-    fn DeleteDC(hdc: Handle) -> i32;
-    fn BitBlt(dst: Handle, x: i32, y: i32, w: i32, h: i32, src: Handle, sx: i32, sy: i32, rop: u32) -> i32;
-    fn CreateSolidBrush(color: u32) -> Handle;
-    fn CreatePen(style: i32, width: i32, color: u32) -> Handle;
-    fn GetStockObject(index: i32) -> Handle;
-    fn FillRect(hdc: Handle, rect: *const Rect, brush: Handle) -> i32;
-    fn RoundRect(hdc: Handle, l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> i32;
-    fn Ellipse(hdc: Handle, l: i32, t: i32, r: i32, b: i32) -> i32;
-    fn MoveToEx(hdc: Handle, x: i32, y: i32, old: *mut Point) -> i32;
-    fn LineTo(hdc: Handle, x: i32, y: i32) -> i32;
-    fn SetBkMode(hdc: Handle, mode: i32) -> i32;
-    fn SetTextColor(hdc: Handle, color: u32) -> u32;
-    fn TextOutW(hdc: Handle, x: i32, y: i32, text: *const u16, len: i32) -> i32;
-    fn GetTextExtentPoint32W(hdc: Handle, text: *const u16, len: i32, size: *mut Size) -> i32;
-    fn CreateRoundRectRgn(l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> Handle;
+    fn CreateDIBSection(
+        hdc: Handle,
+        bmi: *const BitmapInfo,
+        usage: u32,
+        bits: *mut *mut c_void,
+        section: Handle,
+        offset: u32,
+    ) -> Handle;
 }
 
 #[link(name = "shell32")]
@@ -165,40 +213,281 @@ const WM_PAINT: u32 = 0x000F;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_MOUSEACTIVATE: u32 = 0x0021;
 const WM_TIMER: u32 = 0x0113;
+const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONUP: u32 = 0x0202;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_APP_UPDATE: u32 = 0x8001;
+const TME_LEAVE: u32 = 0x0002;
 
 const WS_POPUP: u32 = 0x8000_0000;
 const WS_EX_TOPMOST: u32 = 0x0000_0008;
 const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const WS_EX_LAYERED: u32 = 0x0008_0000;
 const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 const CS_HREDRAW: u32 = 0x0002;
 const CS_VREDRAW: u32 = 0x0001;
 
 const SW_HIDE: i32 = 0;
 const SW_SHOWNOACTIVATE: i32 = 4;
-const HWND_TOPMOST: isize = -1;
-const SWP_NOACTIVATE: u32 = 0x0010;
-const SWP_SHOWWINDOW: u32 = 0x0040;
 const MA_NOACTIVATE: isize = 3;
 
-const TRANSPARENT: i32 = 1;
-const NULL_BRUSH_INDEX: i32 = 5; // HOLLOW_BRUSH
-const SRCCOPY: u32 = 0x00CC_0020;
-const PS_SOLID: i32 = 0;
+const ULW_ALPHA: u32 = 2;
+const AC_SRC_OVER: u8 = 0;
+const AC_SRC_ALPHA: u8 = 1;
 
-const fn rgb(r: u8, g: u8, b: u8) -> u32 {
-    (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+// Premultiplied ARGB canvas (UpdateLayeredWindow with AC_SRC_ALPHA needs premultiplied pixels).
+const PIXEL_FORMAT_PARGB: i32 = 0x000E_200B;
+
+const fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
+    ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
 }
 
-const COLOR_BG: u32 = rgb(21, 22, 27);
-const COLOR_BORDER: u32 = rgb(58, 61, 74);
-const COLOR_TEXT: u32 = rgb(243, 245, 251);
-const COLOR_ICON: u32 = rgb(176, 184, 204);
-const COLOR_ACCENT: u32 = rgb(126, 190, 255);
+fn mixf(a: f32, b: f32, t: f32) -> f32 {
+    (a + (b - a) * t).clamp(0.0, 255.0)
+}
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// GDI+ flat API loaded dynamically (no import library needed for gdiplus.dll).
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct GdiPlus {
+    create_bitmap_from_scan0: unsafe extern "system" fn(i32, i32, i32, i32, *mut u8, *mut *mut c_void) -> i32,
+    get_image_graphics_context: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32,
+    create_from_hdc: unsafe extern "system" fn(Handle, *mut *mut c_void) -> i32,
+    dispose_image: unsafe extern "system" fn(*mut c_void) -> i32,
+    delete_graphics: unsafe extern "system" fn(*mut c_void) -> i32,
+    graphics_clear: unsafe extern "system" fn(*mut c_void, u32) -> i32,
+    set_smoothing_mode: unsafe extern "system" fn(*mut c_void, i32) -> i32,
+    set_pixel_offset_mode: unsafe extern "system" fn(*mut c_void, i32) -> i32,
+    set_text_rendering_hint: unsafe extern "system" fn(*mut c_void, i32) -> i32,
+    set_compositing_quality: unsafe extern "system" fn(*mut c_void, i32) -> i32,
+    create_solid_fill: unsafe extern "system" fn(u32, *mut *mut c_void) -> i32,
+    delete_brush: unsafe extern "system" fn(*mut c_void) -> i32,
+    create_pen1: unsafe extern "system" fn(u32, f32, i32, *mut *mut c_void) -> i32,
+    delete_pen: unsafe extern "system" fn(*mut c_void) -> i32,
+    set_pen_start_cap: unsafe extern "system" fn(*mut c_void, i32) -> i32,
+    set_pen_end_cap: unsafe extern "system" fn(*mut c_void, i32) -> i32,
+    set_pen_line_join: unsafe extern "system" fn(*mut c_void, i32) -> i32,
+    create_path: unsafe extern "system" fn(i32, *mut *mut c_void) -> i32,
+    delete_path: unsafe extern "system" fn(*mut c_void) -> i32,
+    add_path_arc: unsafe extern "system" fn(*mut c_void, f32, f32, f32, f32, f32, f32) -> i32,
+    add_path_line: unsafe extern "system" fn(*mut c_void, f32, f32, f32, f32) -> i32,
+    add_path_line2: unsafe extern "system" fn(*mut c_void, *const PointF, i32) -> i32,
+    add_path_ellipse: unsafe extern "system" fn(*mut c_void, f32, f32, f32, f32) -> i32,
+    close_path_figure: unsafe extern "system" fn(*mut c_void) -> i32,
+    fill_path: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> i32,
+    draw_path: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> i32,
+    create_font_family_from_name: unsafe extern "system" fn(*const u16, *mut c_void, *mut *mut c_void) -> i32,
+    delete_font_family: unsafe extern "system" fn(*mut c_void) -> i32,
+    create_font: unsafe extern "system" fn(*mut c_void, f32, i32, i32, *mut *mut c_void) -> i32,
+    delete_font: unsafe extern "system" fn(*mut c_void) -> i32,
+    create_string_format: unsafe extern "system" fn(i32, u16, *mut *mut c_void) -> i32,
+    delete_string_format: unsafe extern "system" fn(*mut c_void) -> i32,
+    set_string_format_align: unsafe extern "system" fn(*mut c_void, i32) -> i32,
+    set_string_format_line_align: unsafe extern "system" fn(*mut c_void, i32) -> i32,
+    draw_string:
+        unsafe extern "system" fn(*mut c_void, *const u16, i32, *mut c_void, *const RectF, *mut c_void, *mut c_void) -> i32,
+    measure_string: unsafe extern "system" fn(
+        *mut c_void,
+        *const u16,
+        i32,
+        *mut c_void,
+        *const RectF,
+        *mut c_void,
+        *mut RectF,
+        *mut i32,
+        *mut i32,
+    ) -> i32,
+}
+
+macro_rules! gp_api {
+    ($lib:expr, $($field:ident => $name:literal : $ty:ty),* $(,)?) => {
+        GdiPlus {
+            $($field: {
+                let p = GetProcAddress($lib, concat!($name, "\0").as_ptr());
+                if p.is_null() {
+                    return None;
+                }
+                std::mem::transmute::<*mut c_void, $ty>(p)
+            }),*
+        }
+    };
+}
+
+fn load_gdiplus(lib: Handle) -> Option<GdiPlus> {
+    unsafe {
+        Some(gp_api!(
+            lib,
+            create_bitmap_from_scan0 => "GdipCreateBitmapFromScan0": unsafe extern "system" fn(i32, i32, i32, i32, *mut u8, *mut *mut c_void) -> i32,
+            get_image_graphics_context => "GdipGetImageGraphicsContext": unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32,
+            create_from_hdc => "GdipCreateFromHDC": unsafe extern "system" fn(Handle, *mut *mut c_void) -> i32,
+            dispose_image => "GdipDisposeImage": unsafe extern "system" fn(*mut c_void) -> i32,
+            delete_graphics => "GdipDeleteGraphics": unsafe extern "system" fn(*mut c_void) -> i32,
+            graphics_clear => "GdipGraphicsClear": unsafe extern "system" fn(*mut c_void, u32) -> i32,
+            set_smoothing_mode => "GdipSetSmoothingMode": unsafe extern "system" fn(*mut c_void, i32) -> i32,
+            set_pixel_offset_mode => "GdipSetPixelOffsetMode": unsafe extern "system" fn(*mut c_void, i32) -> i32,
+            set_text_rendering_hint => "GdipSetTextRenderingHint": unsafe extern "system" fn(*mut c_void, i32) -> i32,
+            set_compositing_quality => "GdipSetCompositingQuality": unsafe extern "system" fn(*mut c_void, i32) -> i32,
+            create_solid_fill => "GdipCreateSolidFill": unsafe extern "system" fn(u32, *mut *mut c_void) -> i32,
+            delete_brush => "GdipDeleteBrush": unsafe extern "system" fn(*mut c_void) -> i32,
+            create_pen1 => "GdipCreatePen1": unsafe extern "system" fn(u32, f32, i32, *mut *mut c_void) -> i32,
+            delete_pen => "GdipDeletePen": unsafe extern "system" fn(*mut c_void) -> i32,
+            set_pen_start_cap => "GdipSetPenStartCap": unsafe extern "system" fn(*mut c_void, i32) -> i32,
+            set_pen_end_cap => "GdipSetPenEndCap": unsafe extern "system" fn(*mut c_void, i32) -> i32,
+            set_pen_line_join => "GdipSetPenLineJoin": unsafe extern "system" fn(*mut c_void, i32) -> i32,
+            create_path => "GdipCreatePath": unsafe extern "system" fn(i32, *mut *mut c_void) -> i32,
+            delete_path => "GdipDeletePath": unsafe extern "system" fn(*mut c_void) -> i32,
+            add_path_arc => "GdipAddPathArc": unsafe extern "system" fn(*mut c_void, f32, f32, f32, f32, f32, f32) -> i32,
+            add_path_line => "GdipAddPathLine": unsafe extern "system" fn(*mut c_void, f32, f32, f32, f32) -> i32,
+            add_path_line2 => "GdipAddPathLine2": unsafe extern "system" fn(*mut c_void, *const PointF, i32) -> i32,
+            add_path_ellipse => "GdipAddPathEllipse": unsafe extern "system" fn(*mut c_void, f32, f32, f32, f32) -> i32,
+            close_path_figure => "GdipClosePathFigure": unsafe extern "system" fn(*mut c_void) -> i32,
+            fill_path => "GdipFillPath": unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> i32,
+            draw_path => "GdipDrawPath": unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> i32,
+            create_font_family_from_name => "GdipCreateFontFamilyFromName": unsafe extern "system" fn(*const u16, *mut c_void, *mut *mut c_void) -> i32,
+            delete_font_family => "GdipDeleteFontFamily": unsafe extern "system" fn(*mut c_void) -> i32,
+            create_font => "GdipCreateFont": unsafe extern "system" fn(*mut c_void, f32, i32, i32, *mut *mut c_void) -> i32,
+            delete_font => "GdipDeleteFont": unsafe extern "system" fn(*mut c_void) -> i32,
+            create_string_format => "GdipCreateStringFormat": unsafe extern "system" fn(i32, u16, *mut *mut c_void) -> i32,
+            delete_string_format => "GdipDeleteStringFormat": unsafe extern "system" fn(*mut c_void) -> i32,
+            set_string_format_align => "GdipSetStringFormatAlign": unsafe extern "system" fn(*mut c_void, i32) -> i32,
+            set_string_format_line_align => "GdipSetStringFormatLineAlign": unsafe extern "system" fn(*mut c_void, i32) -> i32,
+            draw_string => "GdipDrawString": unsafe extern "system" fn(*mut c_void, *const u16, i32, *mut c_void, *const RectF, *mut c_void, *mut c_void) -> i32,
+            measure_string => "GdipMeasureString": unsafe extern "system" fn(*mut c_void, *const u16, i32, *mut c_void, *const RectF, *mut c_void, *mut RectF, *mut i32, *mut i32) -> i32,
+        ))
+    }
+}
+
+impl GdiPlus {
+    unsafe fn solid(&self, color: u32) -> Handle {
+        unsafe {
+            let mut b = std::ptr::null_mut();
+            (self.create_solid_fill)(color, &mut b);
+            b
+        }
+    }
+
+    unsafe fn pen(&self, color: u32, width: f32) -> Handle {
+        unsafe {
+            let mut p = std::ptr::null_mut();
+            (self.create_pen1)(color, width, 2, &mut p); // UnitPixel
+            (self.set_pen_start_cap)(p, 2); // LineCapRound
+            (self.set_pen_end_cap)(p, 2);
+            (self.set_pen_line_join)(p, 2); // LineJoinRound
+            p
+        }
+    }
+
+    unsafe fn path(&self) -> Handle {
+        unsafe {
+            let mut p = std::ptr::null_mut();
+            (self.create_path)(0, &mut p); // FillModeAlternate
+            p
+        }
+    }
+}
+
+struct TextCtx {
+    family: Handle,
+    font: Handle,
+    format: Handle,
+}
+
+unsafe fn create_text_ctx(gp: &GdiPlus, scale: f32) -> Option<TextCtx> {
+    unsafe {
+        let mut family = std::ptr::null_mut();
+        let mut style = 0i32;
+        let mut make = |name: &str, name_style: i32| -> bool {
+            let w = wide(name);
+            let mut f = std::ptr::null_mut();
+            if (gp.create_font_family_from_name)(w.as_ptr(), std::ptr::null_mut(), &mut f) == 0 && !f.is_null() {
+                family = f;
+                style = name_style;
+                true
+            } else {
+                false
+            }
+        };
+        if !make("Segoe UI Semibold", 0) && !make("Segoe UI", 1) && !make("Arial", 1) {
+            return None;
+        }
+        let mut font = std::ptr::null_mut();
+        if (gp.create_font)(family, 13.4 * scale, style, 2, &mut font) != 0 || font.is_null() {
+            (gp.delete_font_family)(family);
+            return None;
+        }
+        let mut format = std::ptr::null_mut();
+        (gp.create_string_format)(0, 0, &mut format);
+        (gp.set_string_format_align)(format, 0); // Near
+        (gp.set_string_format_line_align)(format, 0); // Near
+        Some(TextCtx { family, font, format })
+    }
+}
+
+unsafe fn free_text_ctx(gp: &GdiPlus, t: TextCtx) {
+    unsafe {
+        (gp.delete_string_format)(t.format);
+        (gp.delete_font)(t.font);
+        (gp.delete_font_family)(t.family);
+    }
+}
+
+/// Layout rect of a single-line text (x/y offsets, width, height) for the current font.
+unsafe fn measure_text(gp: &GdiPlus, g: Handle, t: &TextCtx, text: &str) -> RectF {
+    unsafe {
+        let w: Vec<u16> = text.encode_utf16().collect();
+        let layout = RectF { x: 0.0, y: 0.0, width: 1000.0, height: 1000.0 };
+        let mut bb = RectF::default();
+        let mut fitted = 0i32;
+        let mut lines = 0i32;
+        (gp.measure_string)(g, w.as_ptr(), w.len() as i32, t.font, &layout, t.format, &mut bb, &mut fitted, &mut lines);
+        bb
+    }
+}
+
+unsafe fn draw_text(gp: &GdiPlus, g: Handle, t: &TextCtx, brush: Handle, text: &str, bb: &RectF, left: f32, center_y: f32) {
+    unsafe {
+        let w: Vec<u16> = text.encode_utf16().collect();
+        let layout = RectF {
+            x: left - bb.x,
+            y: center_y - bb.y - bb.height / 2.0,
+            width: 1000.0,
+            height: 1000.0,
+        };
+        (gp.draw_string)(g, w.as_ptr(), w.len() as i32, t.font, &layout, t.format, brush);
+    }
+}
+
+/// Rounded rectangle path. `r` is the corner radius.
+unsafe fn rounded_rect(gp: &GdiPlus, x: f32, y: f32, w: f32, h: f32, r: f32) -> Handle {
+    unsafe {
+        let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+        let path = gp.path();
+        if r <= 0.01 {
+            // Degenerate radius: plain rectangle polygon.
+            let pts = [
+                PointF { x, y },
+                PointF { x: x + w, y },
+                PointF { x: x + w, y: y + h },
+                PointF { x, y: y + h },
+            ];
+            (gp.add_path_line2)(path, pts.as_ptr(), 4);
+            (gp.close_path_figure)(path);
+            return path;
+        }
+        let d = r * 2.0;
+        (gp.add_path_arc)(path, x, y, d, d, 180.0, 90.0);
+        (gp.add_path_arc)(path, x + w - d, y, d, d, 270.0, 90.0);
+        (gp.add_path_arc)(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
+        (gp.add_path_arc)(path, x, y + h - d, d, d, 90.0, 90.0);
+        (gp.close_path_figure)(path);
+        path
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -212,15 +501,22 @@ pub struct TaskbarItem {
 struct Snapshot {
     enabled: bool,
     items: Vec<TaskbarItem>,
+    accent: [u8; 3],
 }
 
 #[derive(Clone, Default)]
 struct Display {
+    x: i32,
+    y: i32,
     width: i32,
     height: i32,
+    panel_w: i32,
+    panel_h: i32,
     scale: f32,
     items: Vec<TaskbarItem>,
     plus: usize,
+    accent: [u8; 3],
+    hovered: bool,
 }
 
 struct Shared {
@@ -229,6 +525,8 @@ struct Shared {
     version: AtomicU64,
     hwnd: AtomicIsize,
     clicked: AtomicBool,
+    hovered: AtomicBool,
+    tracking_mouse: AtomicBool,
     started: AtomicBool,
     wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
@@ -242,10 +540,24 @@ fn shared() -> &'static Arc<Shared> {
             version: AtomicU64::new(0),
             hwnd: AtomicIsize::new(0),
             clicked: AtomicBool::new(false),
+            hovered: AtomicBool::new(false),
+            tracking_mouse: AtomicBool::new(false),
             started: AtomicBool::new(false),
             wake: Mutex::new(None),
         })
     })
+}
+
+thread_local! {
+    static GP: OnceCell<GdiPlus> = const { OnceCell::new() };
+    static GEOMETRY: std::cell::RefCell<GeometryState> = std::cell::RefCell::new(GeometryState::default());
+}
+
+#[derive(Clone, Copy, Default)]
+struct GeometryState {
+    visible: bool,
+    rect: (i32, i32, i32, i32),
+    key: Option<(u64, i32, i32, i32, i32, i32, i32)>,
 }
 
 /// Start the taskbar panel thread (once) and remember the callback that wakes the app on click.
@@ -263,9 +575,9 @@ pub fn start(wake: Arc<dyn Fn() + Send + Sync>) {
 }
 
 /// Update what the taskbar panel shows. Cheap when nothing changed (no window message is sent).
-pub fn set_data(enabled: bool, items: Vec<TaskbarItem>) {
+pub fn set_data(enabled: bool, items: Vec<TaskbarItem>, accent: [u8; 3]) {
     let shared = shared();
-    let next = Snapshot { enabled, items };
+    let next = Snapshot { enabled, items, accent };
     let changed = {
         let mut s = shared.snapshot.lock().unwrap();
         if *s == next {
@@ -292,7 +604,6 @@ pub fn take_clicked() -> bool {
 }
 
 /// Split the items into the ones that fit into `max_width` and the number of hidden ones.
-/// `measure(text)` returns the text width in pixels for the current font.
 fn fit_items(
     items: &[TaskbarItem],
     max_width: i32,
@@ -335,6 +646,30 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
     match msg {
         WM_ERASEBKGND => 1,
         WM_MOUSEACTIVATE => MA_NOACTIVATE,
+        WM_MOUSEMOVE => {
+            let shared = shared();
+            if !shared.tracking_mouse.swap(true, Ordering::SeqCst) {
+                let mut tme = TrackMouseEventData {
+                    cb_size: std::mem::size_of::<TrackMouseEventData>() as u32,
+                    flags: TME_LEAVE,
+                    hwnd_track: hwnd,
+                    hover_time: 0,
+                };
+                unsafe { TrackMouseEvent(&mut tme) };
+            }
+            if !shared.hovered.swap(true, Ordering::SeqCst) {
+                unsafe { PostMessageW(hwnd, WM_APP_UPDATE, 0, 0) };
+            }
+            0
+        }
+        WM_MOUSELEAVE => {
+            let shared = shared();
+            shared.tracking_mouse.store(false, Ordering::SeqCst);
+            if shared.hovered.swap(false, Ordering::SeqCst) {
+                unsafe { PostMessageW(hwnd, WM_APP_UPDATE, 0, 0) };
+            }
+            0
+        }
         WM_LBUTTONUP => {
             let shared = shared();
             shared.clicked.store(true, Ordering::SeqCst);
@@ -345,14 +680,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
             0
         }
         WM_PAINT => {
+            // Layered window content is pushed via UpdateLayeredWindow; just validate.
             unsafe {
                 let mut ps: PaintStruct = std::mem::zeroed();
-                let hdc = BeginPaint(hwnd, &mut ps);
-                let shared = shared();
-                let display = shared.display.lock().unwrap().clone();
-                if display.width > 0 && display.height > 0 {
-                    paint(hdc, &display);
-                }
+                BeginPaint(hwnd, &mut ps);
                 EndPaint(hwnd, &ps);
             }
             0
@@ -362,7 +693,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
             let shared = shared();
             let h = shared.hwnd.load(Ordering::SeqCst);
             if h != 0 {
-                unsafe { update_window(h as Hwnd, shared, false, true) };
+                unsafe { update_window(h as Hwnd, shared, true) };
             }
             0
         }
@@ -376,6 +707,36 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, wparam: usize, lparam: 
 
 unsafe fn run(shared: Arc<Shared>, _wake: Arc<dyn Fn() + Send + Sync>) {
     unsafe {
+        let lib_name = wide("gdiplus.dll");
+        let lib = LoadLibraryW(lib_name.as_ptr());
+        if lib.is_null() {
+            return;
+        }
+        let gp = match load_gdiplus(lib) {
+            Some(g) => g,
+            None => return,
+        };
+        let mut token: usize = 0;
+        let input = StartupInput {
+            version: 1,
+            debug_callback: std::ptr::null_mut(),
+            suppress_background_thread: 0,
+            suppress_external_codecs: 0,
+        };
+        // GdiplusStartup exported with the same name.
+        let startup_name = b"GdiplusStartup\0";
+        let p = GetProcAddress(lib, startup_name.as_ptr());
+        if p.is_null() {
+            return;
+        }
+        let startup: unsafe extern "system" fn(*mut usize, *const StartupInput, *mut c_void) -> i32 = std::mem::transmute(p);
+        if startup(&mut token, &input, std::ptr::null_mut()) != 0 {
+            return;
+        }
+        GP.with(|c| {
+            let _ = c.set(gp);
+        });
+
         let hinst = GetModuleHandleW(std::ptr::null());
         let class_name = wide("BatteryHubTaskbarWidget");
         let wc = WndClassExW {
@@ -396,7 +757,7 @@ unsafe fn run(shared: Arc<Shared>, _wake: Arc<dyn Fn() + Send + Sync>) {
         RegisterClassExW(&wc);
         let title = wide("Battery Hub");
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
             class_name.as_ptr(),
             title.as_ptr(),
             WS_POPUP,
@@ -414,11 +775,11 @@ unsafe fn run(shared: Arc<Shared>, _wake: Arc<dyn Fn() + Send + Sync>) {
         }
         shared.hwnd.store(hwnd as isize, Ordering::SeqCst);
         SetTimer(hwnd, 1, 1000, None);
-        update_window(hwnd, &shared, true, true);
+        update_window(hwnd, &shared, false);
         let mut msg: Msg = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             if msg.message == WM_APP_UPDATE {
-                update_window(hwnd, &shared, false, false);
+                update_window(hwnd, &shared, false);
                 continue;
             }
             TranslateMessage(&msg);
@@ -428,326 +789,427 @@ unsafe fn run(shared: Arc<Shared>, _wake: Arc<dyn Fn() + Send + Sync>) {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct GeometryState {
-    visible: bool,
-    rect: (i32, i32, i32, i32),
-    radius: i32,
-}
-
-thread_local! {
-    static GEOMETRY: std::cell::RefCell<GeometryState> =
-        std::cell::RefCell::new(GeometryState::default());
-}
-
 /// Compute layout/position from the taskbar and snapshot; show/hide and repaint when needed.
-unsafe fn update_window(hwnd: Hwnd, shared: &Arc<Shared>, _first: bool, _from_timer: bool) {
+unsafe fn update_window(hwnd: Hwnd, shared: &Arc<Shared>, from_timer: bool) {
     unsafe {
         let snap = shared.snapshot.lock().unwrap().clone();
-        // When notifications are suppressed by a fullscreen app / lock screen / presentation, hide.
         let mut qstate: i32 = 0;
         let ok = SHQueryUserNotificationState(&mut qstate) >= 0;
         let suppressed = ok && (1..=4).contains(&qstate);
 
-        let mut visible = false;
-        let mut new_rect = (0, 0, 0, 0);
-        let mut display = Display::default();
+        let taskbar = FindWindowW(wide("Shell_TrayWnd").as_ptr(), std::ptr::null());
+        let mut tb = Rect::default();
+        let has_tb = !taskbar.is_null() && GetWindowRect(taskbar, &mut tb) != 0;
+        let tb_w = tb.right - tb.left;
+        let tb_h = tb.bottom - tb.top;
+        let tb_ok = has_tb && tb_h >= 24 && tb_w >= tb_h && tb_w >= 200;
+        let mut tray_left = tb.right - 240;
+        if tb_ok {
+            let scale = (tb_h as f32 / 48.0).clamp(0.8, 3.0);
+            tray_left = tb.right - (240.0 * scale).round() as i32;
+            let tray = FindWindowExW(taskbar, std::ptr::null_mut(), wide("TrayNotifyWnd").as_ptr(), std::ptr::null());
+            if !tray.is_null() {
+                let mut tr = Rect::default();
+                if GetWindowRect(tray, &mut tr) != 0 && tr.right > tr.left && tr.left > tb.left {
+                    tray_left = tr.left;
+                }
+            }
+        }
+        let version = shared.version.load(Ordering::SeqCst);
+        let key = (version, tb.left, tb.top, tb.right, tb.bottom, tray_left, qstate);
 
-        if snap.enabled && !snap.items.is_empty() && !suppressed {
-            if let Some((d, r)) = compute_layout(&snap.items) {
+        let was = GEOMETRY.with(|g| *g.borrow());
+        if from_timer && was.key == Some(key) {
+            return; // nothing changed since the last check
+        }
+
+        let mut visible = false;
+        let mut display = Display::default();
+        if snap.enabled && !snap.items.is_empty() && !suppressed && tb_ok {
+            if let Some(mut d) = compute_layout(&snap.items, snap.accent, tb, tray_left) {
+                d.hovered = shared.hovered.load(Ordering::SeqCst);
                 display = d;
-                new_rect = r;
                 visible = true;
             }
         }
 
-        let was = GEOMETRY.with(|g| *g.borrow());
-        let rect_changed = was.rect != new_rect;
-        let radius = (10.0 * display.scale).round().max(8.0) as i32;
-        let radius_changed = was.radius != radius;
+        let new_rect = (display.x, display.y, display.width, display.height);
+        let rect_changed = was.rect != new_rect || was.visible != visible;
+        let display_changed = {
+            let old = shared.display.lock().unwrap();
+            display.panel_w != old.panel_w
+                || display.panel_h != old.panel_h
+                || display.items != old.items
+                || display.plus != old.plus
+                || display.accent != old.accent
+                || display.hovered != old.hovered
+                || (display.scale - old.scale).abs() > f32::EPSILON
+        };
 
         if visible {
-            if rect_changed || !was.visible {
-                SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST as Hwnd,
-                    new_rect.0,
-                    new_rect.1,
-                    new_rect.2,
-                    new_rect.3,
-                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
-            }
-            if rect_changed || radius_changed {
-                let rgn = CreateRoundRectRgn(0, 0, new_rect.2 + 1, new_rect.3 + 1, radius * 2, radius * 2);
-                if !rgn.is_null() {
-                    SetWindowRgn(hwnd, rgn, 1);
+            let need_redraw = rect_changed || display_changed || !was.visible;
+            if need_redraw {
+                let drew = GP.with(|c| match c.get() {
+                    Some(gp) => paint_layered(hwnd, gp, &display),
+                    None => false,
+                });
+                if !drew {
+                    visible = false;
                 }
             }
-            if !was.visible && !rect_changed {
+            if visible && !was.visible {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
         } else if was.visible {
             ShowWindow(hwnd, SW_HIDE);
         }
-        GEOMETRY.with(|g| *g.borrow_mut() = GeometryState { visible, rect: new_rect, radius });
 
-        let old_display = shared.display.lock().unwrap().clone();
-        let display_changed = old_display.width != display.width
-            || old_display.height != display.height
-            || old_display.items != display.items
-            || old_display.plus != display.plus
-            || (old_display.scale - display.scale).abs() > f32::EPSILON;
-        *shared.display.lock().unwrap() = display;
-
-        if visible && (rect_changed || display_changed) {
-            InvalidateRect(hwnd, std::ptr::null(), 0);
-            UpdateWindow(hwnd);
+        if visible {
+            *shared.display.lock().unwrap() = display;
         }
+        GEOMETRY.with(|g| {
+            *g.borrow_mut() = GeometryState {
+                visible,
+                rect: if visible { new_rect } else { (0, 0, 0, 0) },
+                key: Some(key),
+            };
+        });
     }
 }
 
-/// Returns (Display, (x, y, w, h)) if the panel should be visible.
-unsafe fn compute_layout(items: &[TaskbarItem]) -> Option<(Display, (i32, i32, i32, i32))> {
+/// Returns a display + position if the panel should be visible.
+unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], tb: Rect, tray_left: i32) -> Option<Display> {
     unsafe {
-        let taskbar = FindWindowW(wide("Shell_TrayWnd").as_ptr(), std::ptr::null());
-        if taskbar.is_null() {
-            return None;
-        }
-        let mut tb = Rect::default();
-        if GetWindowRect(taskbar, &mut tb) == 0 {
-            return None;
-        }
-        let tb_w = tb.right - tb.left;
         let tb_h = tb.bottom - tb.top;
-        if tb_h < 24 || tb_w < tb_h || tb_w < 200 {
-            return None;
-        }
         let scale = (tb_h as f32 / 48.0).clamp(0.8, 3.0);
-        let mut tray_right = tb.right - (240.0 * scale).round() as i32;
-        let tray = FindWindowExW(taskbar, std::ptr::null_mut(), wide("TrayNotifyWnd").as_ptr(), std::ptr::null());
-        if !tray.is_null() {
-            let mut tr = Rect::default();
-            if GetWindowRect(tray, &mut tr) != 0 && tr.right > tr.left && tr.left > tb.left {
-                tray_right = tr.left;
-            }
-        }
-
-        let panel_h = (((32.0 * scale).round() as i32).min(tb_h - (12.0 * scale).round() as i32)).max(20);
-        let pad = (13.0 * scale).round() as i32;
+        // Panel sits directly in the taskbar row: same visual height as its icons, transparent
+        // background at rest, a soft glass pill only on hover.
+        let panel_h = (((32.0 * scale).round() as i32).min(tb_h - (10.0 * scale).round() as i32)).max(20);
+        let pad_x = (11.0 * scale).round() as i32;
         let icon_w = (18.0 * scale).round() as i32;
-        let icon_gap = (5.0 * scale).round() as i32;
+        let icon_gap = (5.5 * scale).round() as i32;
         let spacing = (13.0 * scale).round() as i32;
-        let font_h = -(((13.0 * scale).round() as i32).max(9));
-        let max_w = ((440.0 * scale).round() as i32).min(tray_right - tb.left - 16);
-
-        let screen_dc = GetDC(std::ptr::null_mut());
-        if screen_dc.is_null() {
+        let max_w = ((430.0 * scale).round() as i32).min(tray_left - tb.left - 16);
+        if max_w < 40 {
             return None;
         }
-        let font = create_font(font_h, true);
-        let old_font = SelectObject(screen_dc, font);
-        let measure = |text: &str| -> i32 {
-            let w = wide(text);
-            let mut size = Size::default();
-            GetTextExtentPoint32W(screen_dc, w.as_ptr(), (w.len() - 1) as i32, &mut size);
-            size.cx
-        };
-        let (n, plus, total_w) = fit_items(items, max_w, pad, icon_w, icon_gap, spacing, &measure);
-        SelectObject(screen_dc, old_font);
-        DeleteObject(font);
-        ReleaseDC(std::ptr::null_mut(), screen_dc);
+
+        // Temporary GDI+ graphics for text measurement.
+        let screen = GetDC(std::ptr::null_mut());
+        if screen.is_null() {
+            return None;
+        }
+        let mut g = std::ptr::null_mut();
+        GP.with(|c| {
+            if let Some(gp) = c.get() {
+                (gp.create_from_hdc)(screen, &mut g);
+            }
+        });
+        if g.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let (n, plus, panel_w) = GP.with(|c| {
+            let gp = c.get()?;
+            let ctx = create_text_ctx(gp, scale)?;
+            let measure = |text: &str| -> i32 { measure_text(gp, g, &ctx, text).width.ceil() as i32 };
+            let res = fit_items(items, max_w, pad_x, icon_w, icon_gap, spacing, &measure);
+            free_text_ctx(gp, ctx);
+            Some(res)
+        })?;
+        GP.with(|c| {
+            if let Some(gp) = c.get() {
+                (gp.delete_graphics)(g);
+            }
+        });
+        ReleaseDC(std::ptr::null_mut(), screen);
         if n == 0 {
             return None;
         }
-        let w = total_w.max(40);
-        let mut x = tray_right - (6.0 * scale).round() as i32 - w;
+
+        let panel_w = panel_w.max(40);
+        let width = panel_w;
+        let height = panel_h;
+        let mut x = tray_left - (4.0 * scale).round() as i32 - width;
         if x < tb.left + 4 {
             x = tb.left + 4;
         }
-        let y = tb.top + (tb_h - panel_h) / 2;
-        let display = Display { width: w, height: panel_h, scale, items: items[..n].to_vec(), plus };
-        Some((display, (x, y, w, panel_h)))
-    }
-}
-
-unsafe fn create_font(height: i32, bold: bool) -> Handle {
-    unsafe {
-        let face = wide("Segoe UI");
-        CreateFontW(
+        let y = tb.top + (tb_h - height) / 2;
+        Some(Display {
+            x,
+            y,
+            width,
             height,
-            0,
-            0,
-            0,
-            if bold { 600 } else { 400 },
-            0,
-            0,
-            0,
-            1, // DEFAULT_CHARSET
-            0, // OUT_DEFAULT_PRECIS
-            0, // CLIP_DEFAULT_PRECIS
-            5, // CLEARTYPE_QUALITY
-            0,
-            face.as_ptr(),
-        )
+            panel_w,
+            panel_h,
+            scale,
+            items: items[..n].to_vec(),
+            plus,
+            accent,
+            hovered: false,
+        })
     }
 }
 
-unsafe fn paint(target_dc: Handle, display: &Display) {
+/// Render the glass pill into a 32-bit premultiplied ARGB DIB and push it to the layered window.
+unsafe fn paint_layered(hwnd: Hwnd, gp: &GdiPlus, d: &Display) -> bool {
     unsafe {
-        let w = display.width;
-        let h = display.height;
-        let scale = display.scale;
-        let mem_dc = CreateCompatibleDC(target_dc);
-        if mem_dc.is_null() {
-            return;
+        let screen = GetDC(std::ptr::null_mut());
+        if screen.is_null() {
+            return false;
         }
-        let bmp = CreateCompatibleBitmap(target_dc, w, h);
-        let old_bmp = SelectObject(mem_dc, bmp);
-
-        // Background + subtle inner border (the window itself is clipped to a rounded region).
-        let bg = CreateSolidBrush(COLOR_BG);
-        let full = Rect { left: 0, top: 0, right: w, bottom: h };
-        FillRect(mem_dc, &full, bg);
-        DeleteObject(bg);
-        let border_pen = CreatePen(PS_SOLID, 1, COLOR_BORDER);
-        let old_pen = SelectObject(mem_dc, border_pen);
-        let null_brush = GetStockObject(NULL_BRUSH_INDEX);
-        let old_brush = SelectObject(mem_dc, null_brush);
-        let radius = (10.0 * scale).round() as i32;
-        RoundRect(mem_dc, 0, 0, w, h, radius * 2, radius * 2);
-        SelectObject(mem_dc, old_brush);
-        SelectObject(mem_dc, old_pen);
-        DeleteObject(border_pen);
-
-        let pad = (13.0 * scale).round() as i32;
-        let icon_w = (18.0 * scale).round() as i32;
-        let icon_gap = (5.0 * scale).round() as i32;
-        let spacing = (13.0 * scale).round() as i32;
-        let font_h = -(((13.0 * scale).round() as i32).max(9));
-        let font = create_font(font_h, true);
-        let old_font = SelectObject(mem_dc, font);
-        SetBkMode(mem_dc, TRANSPARENT);
-
-        let pen_w = (1.6 * scale).round().max(1.0) as i32;
-        let mut x = pad;
-        for it in &display.items {
-            let text = format!("{}%", it.capacity);
-            let tw = wide(&text);
-            let mut size = Size::default();
-            GetTextExtentPoint32W(mem_dc, tw.as_ptr(), (tw.len() - 1) as i32, &mut size);
-            let icon_cx = x + icon_w / 2;
-            let cy = h / 2;
-            draw_kind_icon(mem_dc, icon_cx, cy, scale, it.kind, pen_w, it.charging);
-            let tx = x + icon_w + icon_gap;
-            let ty = (h - size.cy) / 2;
-            SetTextColor(mem_dc, COLOR_TEXT);
-            TextOutW(mem_dc, tx, ty, tw.as_ptr(), (tw.len() - 1) as i32);
-            x = tx + size.cx + spacing;
+        let mem = CreateCompatibleDC(screen);
+        if mem.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return false;
         }
-        if display.plus > 0 {
-            let text = format!("+{}", display.plus);
-            let tw = wide(&text);
-            let mut size = Size::default();
-            GetTextExtentPoint32W(mem_dc, tw.as_ptr(), (tw.len() - 1) as i32, &mut size);
-            let tx = if display.items.is_empty() { pad } else { x };
-            SetTextColor(mem_dc, COLOR_ICON);
-            TextOutW(mem_dc, tx, (h - size.cy) / 2, tw.as_ptr(), (tw.len() - 1) as i32);
+        let bmi = BitmapInfo {
+            header: BitmapInfoHeader {
+                bi_size: 40,
+                bi_width: d.width,
+                bi_height: -d.height, // top-down DIB
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: 0, // BI_RGB
+                bi_size_image: 0,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            },
+            colors: [0],
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let dib = CreateDIBSection(screen, &bmi, 0, &mut bits, std::ptr::null_mut(), 0);
+        if dib.is_null() || bits.is_null() {
+            DeleteDC(mem);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return false;
         }
+        let old = SelectObject(mem, dib);
+        let mut bitmap = std::ptr::null_mut();
+        let status = (gp.create_bitmap_from_scan0)(d.width, d.height, d.width * 4, PIXEL_FORMAT_PARGB, bits as *mut u8, &mut bitmap);
+        if status != 0 || bitmap.is_null() {
+            SelectObject(mem, old);
+            DeleteObject(dib);
+            DeleteDC(mem);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return false;
+        }
+        let mut g = std::ptr::null_mut();
+        (gp.get_image_graphics_context)(bitmap, &mut g);
+        if g.is_null() {
+            (gp.dispose_image)(bitmap);
+            SelectObject(mem, old);
+            DeleteObject(dib);
+            DeleteDC(mem);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return false;
+        }
+        (gp.set_smoothing_mode)(g, 4); // SmoothingModeAntiAlias
+        (gp.set_pixel_offset_mode)(g, 2); // PixelOffsetModeHighQuality
+        (gp.set_compositing_quality)(g, 2); // CompositingQualityHighQuality
+        (gp.set_text_rendering_hint)(g, 4); // TextRenderingHintAntiAlias
+        // Alpha 2 instead of 0: invisible on the taskbar, but keeps the whole panel hit-testable
+        // (layered windows pass mouse input through fully transparent pixels).
+        (gp.graphics_clear)(g, argb(2, 0, 0, 0));
+        draw_content(gp, g, d);
+        (gp.delete_graphics)(g);
+        (gp.dispose_image)(bitmap);
 
-        SelectObject(mem_dc, old_font);
-        DeleteObject(font);
-        // Copy the finished bitmap first, then restore the original bitmap in the memory DC.
-        BitBlt(target_dc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
-        SelectObject(mem_dc, old_bmp);
-        DeleteObject(bmp);
-        DeleteDC(mem_dc);
+        let dst = Point { x: d.x, y: d.y };
+        let size = Size { cx: d.width, cy: d.height };
+        let src = Point { x: 0, y: 0 };
+        let blend = BlendFunction {
+            blend_op: AC_SRC_OVER,
+            blend_flags: 0,
+            source_constant_alpha: 255,
+            alpha_format: AC_SRC_ALPHA,
+        };
+        let ok = UpdateLayeredWindow(hwnd, screen, &dst, &size, mem, &src, 0, &blend, ULW_ALPHA) != 0;
+        SelectObject(mem, old);
+        DeleteObject(dib);
+        DeleteDC(mem);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        ok
     }
 }
 
-/// Small line icons for device kinds (same silhouettes as the app's cards where practical).
-unsafe fn draw_kind_icon(hdc: Handle, cx: i32, cy: i32, scale: f32, kind: DeviceKind, pen_w: i32, charging: bool) {
+unsafe fn draw_content(gp: &GdiPlus, g: Handle, d: &Display) {
     unsafe {
-        let pen = CreatePen(PS_SOLID, pen_w, COLOR_ICON);
-        let old_pen = SelectObject(hdc, pen);
-        let null_brush = GetStockObject(NULL_BRUSH_INDEX);
-        let old_brush = SelectObject(hdc, null_brush);
-        let s = scale;
-        let r = |v: f32| -> i32 { (v * s).round() as i32 };
+        let pw = d.width as f32;
+        let ph = d.height as f32;
+        let [ar, ag, ab] = d.accent;
+        let (ar, ag, ab) = (ar as f32, ag as f32, ab as f32);
+
+        // Rest state: completely transparent background — the icons and percentages sit directly
+        // on the taskbar, like native tray items. On hover a soft glass pill fades in.
+        if d.hovered {
+            let r = 9.0 * d.scale;
+            let pill = rounded_rect(gp, 0.5, 0.5, pw - 1.0, ph - 1.0, r);
+            let fill = gp.solid(argb(52, mixf(70.0, ar, 0.30) as u8, mixf(76.0, ag, 0.30) as u8, mixf(104.0, ab, 0.32) as u8));
+            (gp.fill_path)(g, fill, pill);
+            (gp.delete_brush)(fill);
+            let pen = gp.pen(argb(84, 255, 255, 255), 1.0);
+            (gp.draw_path)(g, pen, pill);
+            (gp.delete_pen)(pen);
+            (gp.delete_path)(pill);
+        }
+
+        // Devices: anti-aliased vector icons + bold percentages, vertically centred in the taskbar.
+        let scale = d.scale;
+        let pad_x = 11.0 * scale;
+        let icon_w = 18.0 * scale;
+        let gap = 5.5 * scale;
+        let spacing = 13.0 * scale;
+        let cy = ph / 2.0;
+        let mut x = pad_x;
+
+        let ctx = create_text_ctx(gp, scale);
+        if let Some(t) = ctx.as_ref() {
+            let text_brush = gp.solid(argb(252, 248, 250, 255));
+            let plus_brush = gp.solid(argb(205, 205, 212, 228));
+            let icon_pen = gp.pen(argb(238, 224, 230, 245), 1.55 * scale);
+            let icon_fill = gp.solid(argb(230, 224, 230, 245));
+            let bolt_brush = gp.solid(argb(
+                250,
+                mixf(ar, 255.0, 0.4) as u8,
+                mixf(ag, 255.0, 0.4) as u8,
+                mixf(ab, 255.0, 0.4) as u8,
+            ));
+            for it in &d.items {
+                let label = format!("{}%", it.capacity);
+                let bb = measure_text(gp, g, t, &label);
+                let cx = x + icon_w / 2.0;
+                draw_icon(gp, g, cx, cy, scale, it.kind, icon_pen, icon_fill, bolt_brush, it.charging);
+                draw_text(gp, g, t, text_brush, &label, &bb, x + icon_w + gap, cy);
+                x += icon_w + gap + bb.width + spacing;
+            }
+            if d.plus > 0 {
+                let label = format!("+{}", d.plus);
+                let bb = measure_text(gp, g, t, &label);
+                let tx = if d.items.is_empty() { pad_x } else { x };
+                draw_text(gp, g, t, plus_brush, &label, &bb, tx, cy);
+            }
+            (gp.delete_brush)(text_brush);
+            (gp.delete_brush)(plus_brush);
+            (gp.delete_pen)(icon_pen);
+            (gp.delete_brush)(icon_fill);
+            (gp.delete_brush)(bolt_brush);
+        }
+        if let Some(t) = ctx {
+            free_text_ctx(gp, t);
+        }
+    }
+}
+
+/// Anti-aliased device-kind icons drawn with GDI+ paths (line caps/joins are round).
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_icon(
+    gp: &GdiPlus,
+    g: Handle,
+    cx: f32,
+    cy: f32,
+    s: f32,
+    kind: DeviceKind,
+    pen: Handle,
+    fill_brush: Handle,
+    bolt_brush: Handle,
+    charging: bool,
+) {
+    unsafe {
         match kind {
             DeviceKind::Mouse => {
-                // Rounded body with a short centre line (buttons).
-                let (bw, bh) = (r(8.0), r(13.0));
-                RoundRect(hdc, cx - bw, cy - bh, cx + bw, cy + bh, bw * 2, bh * 2);
-                MoveToEx(hdc, cx, cy - bh, std::ptr::null_mut());
-                LineTo(hdc, cx, cy - r(3.0));
+                let body = rounded_rect(gp, cx - 5.2 * s, cy - 8.2 * s, 10.4 * s, 16.4 * s, 5.2 * s);
+                (gp.draw_path)(g, pen, body);
+                (gp.delete_path)(body);
+                let line = gp.path();
+                (gp.add_path_line)(line, cx, cy - 8.2 * s, cx, cy - 1.4 * s);
+                (gp.draw_path)(g, pen, line);
+                (gp.delete_path)(line);
             }
             DeviceKind::Keyboard => {
-                let (bw, bh) = (r(9.0), r(6.0));
-                RoundRect(hdc, cx - bw, cy - bh, cx + bw, cy + bh, r(3.0), r(3.0));
-                for dy in [cy - r(2.5), cy + r(1.5)] {
-                    MoveToEx(hdc, cx - r(5.0), dy, std::ptr::null_mut());
-                    LineTo(hdc, cx + r(5.0), dy);
+                let body = rounded_rect(gp, cx - 9.0 * s, cy - 5.6 * s, 18.0 * s, 11.2 * s, 2.8 * s);
+                (gp.draw_path)(g, pen, body);
+                (gp.delete_path)(body);
+                for i in -2..=2 {
+                    let kx = cx + i as f32 * 2.6 * s;
+                    for ky in [cy - 2.6 * s, cy - 0.1 * s] {
+                        let dots = gp.path();
+                        (gp.add_path_ellipse)(dots, kx - 0.65 * s, ky - 0.65 * s, 1.3 * s, 1.3 * s);
+                        (gp.fill_path)(g, fill_brush, dots);
+                        (gp.delete_path)(dots);
+                    }
                 }
+                let space = gp.path();
+                (gp.add_path_line)(space, cx - 3.6 * s, cy + 3.2 * s, cx + 3.6 * s, cy + 3.2 * s);
+                (gp.draw_path)(g, pen, space);
+                (gp.delete_path)(space);
             }
             DeviceKind::Headset => {
-                // Headband arc + two ear cups.
-                let (bw, bh) = (r(8.0), r(8.5));
-                let mut prev: Option<Point> = None;
-                for i in 0..=12 {
-                    let a = std::f32::consts::PI + (i as f32 / 12.0) * std::f32::consts::PI;
-                    let p = Point { x: cx + (a.cos() * bw as f32).round() as i32, y: cy + (a.sin() * bh as f32).round() as i32 };
-                    if let Some(q) = prev {
-                        MoveToEx(hdc, q.x, q.y, std::ptr::null_mut());
-                        LineTo(hdc, p.x, p.y);
-                    }
-                    prev = Some(p);
-                }
-                let ew = r(2.4);
-                let eh = r(4.2);
-                for sx in [-1, 1] {
-                    let ex = cx + sx * r(8.0);
-                    RoundRect(hdc, ex - ew, cy - eh + r(1.0), ex + ew, cy + eh + r(1.0), r(3.0), r(3.0));
+                let band = gp.path();
+                (gp.add_path_arc)(band, cx - 8.2 * s, cy - 6.6 * s, 16.4 * s, 15.4 * s, 180.0, 180.0);
+                (gp.draw_path)(g, pen, band);
+                (gp.delete_path)(band);
+                for sx in [-1.0f32, 1.0] {
+                    let ex = if sx < 0.0 { cx - 9.4 * s } else { cx + 5.0 * s };
+                    let cup = rounded_rect(gp, ex, cy - 0.6 * s, 4.4 * s, 7.8 * s, 2.1 * s);
+                    (gp.fill_path)(g, fill_brush, cup);
+                    (gp.delete_path)(cup);
                 }
             }
             DeviceKind::Controller => {
-                let (bw, bh) = (r(9.0), r(5.5));
-                RoundRect(hdc, cx - bw, cy - bh, cx + bw, cy + bh, r(7.0), r(7.0));
-                // D-pad cross on the left, two buttons on the right.
-                MoveToEx(hdc, cx - r(5.5), cy, std::ptr::null_mut());
-                LineTo(hdc, cx - r(2.5), cy);
-                MoveToEx(hdc, cx - r(4.0), cy - r(1.6), std::ptr::null_mut());
-                LineTo(hdc, cx - r(4.0), cy + r(1.6));
-                let br = (1.15 * s).round().max(1.0) as i32;
-                Ellipse(hdc, cx + r(2.6) - br, cy - r(1.4) - br, cx + r(2.6) + br, cy - r(1.4) + br);
-                Ellipse(hdc, cx + r(5.0) - br, cy + r(0.6) - br, cx + r(5.0) + br, cy + r(0.6) + br);
+                let body = rounded_rect(gp, cx - 9.6 * s, cy - 5.6 * s, 19.2 * s, 11.2 * s, 5.6 * s);
+                (gp.draw_path)(g, pen, body);
+                (gp.delete_path)(body);
+                let dpad = gp.path();
+                (gp.add_path_line)(dpad, cx - 6.2 * s, cy, cx - 2.2 * s, cy);
+                (gp.add_path_line)(dpad, cx - 4.2 * s, cy - 2.0 * s, cx - 4.2 * s, cy + 2.0 * s);
+                (gp.draw_path)(g, pen, dpad);
+                (gp.delete_path)(dpad);
+                for (bx, by) in [(2.4f32, -1.6f32), (5.0f32, 1.0f32)] {
+                    let dot = gp.path();
+                    (gp.add_path_ellipse)(dot, cx + bx * s - 1.15 * s, cy + by * s - 1.15 * s, 2.3 * s, 2.3 * s);
+                    (gp.fill_path)(g, fill_brush, dot);
+                    (gp.delete_path)(dot);
+                }
             }
             DeviceKind::Other => {
-                let (bw, bh) = (r(6.0), r(9.0));
-                RoundRect(hdc, cx - bw, cy - bh, cx + bw, cy + bh, r(3.0), r(3.0));
-                MoveToEx(hdc, cx, cy - r(4.0), std::ptr::null_mut());
-                LineTo(hdc, cx - r(2.0), cy + r(0.5));
-                LineTo(hdc, cx + r(2.0), cy + r(0.5));
-                LineTo(hdc, cx, cy + r(4.0));
+                let body = rounded_rect(gp, cx - 6.0 * s, cy - 7.2 * s, 12.0 * s, 14.4 * s, 3.4 * s);
+                (gp.draw_path)(g, pen, body);
+                (gp.delete_path)(body);
+                let bolt = gp.path();
+                let (bx, by, k) = (cx, cy, 3.1 * s);
+                let pts = [
+                    PointF { x: bx + 0.25 * k, y: by - 1.25 * k },
+                    PointF { x: bx - 0.85 * k, y: by + 0.15 * k },
+                    PointF { x: bx - 0.05 * k, y: by + 0.15 * k },
+                    PointF { x: bx - 0.35 * k, y: by + 1.25 * k },
+                    PointF { x: bx + 0.9 * k, y: by - 0.25 * k },
+                    PointF { x: bx + 0.1 * k, y: by - 0.25 * k },
+                ];
+                (gp.add_path_line2)(bolt, pts.as_ptr(), pts.len() as i32);
+                (gp.close_path_figure)(bolt);
+                (gp.fill_path)(g, fill_brush, bolt);
+                (gp.delete_path)(bolt);
             }
         }
         if charging {
-            SelectObject(hdc, old_pen);
-            let bolt_pen = CreatePen(PS_SOLID, 2, COLOR_ACCENT);
-            let old2 = SelectObject(hdc, bolt_pen);
-            let bx = cx + r(6.0);
-            let by = cy - r(6.0);
-            MoveToEx(hdc, bx + r(1.5), by - r(3.0), std::ptr::null_mut());
-            LineTo(hdc, bx - r(1.5), by + r(0.5));
-            LineTo(hdc, bx + r(1.2), by + r(0.5));
-            LineTo(hdc, bx - r(1.2), by + r(3.5));
-            SelectObject(hdc, old2);
-            DeleteObject(bolt_pen);
-            SelectObject(hdc, old_pen); // restore icon pen slot? (already restored; harmless)
+            let bolt = gp.path();
+            let (bx, by, k) = (cx + 7.2 * s, cy - 6.6 * s, 2.5 * s);
+            let pts = [
+                PointF { x: bx + 0.35 * k, y: by - 1.3 * k },
+                PointF { x: bx - 0.85 * k, y: by + 0.15 * k },
+                PointF { x: bx - 0.1 * k, y: by + 0.15 * k },
+                PointF { x: bx - 0.4 * k, y: by + 1.3 * k },
+                PointF { x: bx + 0.9 * k, y: by - 0.2 * k },
+                PointF { x: bx + 0.15 * k, y: by - 0.2 * k },
+            ];
+            (gp.add_path_line2)(bolt, pts.as_ptr(), pts.len() as i32);
+            (gp.close_path_figure)(bolt);
+            (gp.fill_path)(g, bolt_brush, bolt);
+            (gp.delete_path)(bolt);
         }
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        DeleteObject(pen);
     }
 }
 
