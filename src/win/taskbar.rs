@@ -267,6 +267,8 @@ struct GdiPlus {
     set_text_rendering_hint: unsafe extern "system" fn(*mut c_void, i32) -> i32,
     set_compositing_quality: unsafe extern "system" fn(*mut c_void, i32) -> i32,
     create_solid_fill: unsafe extern "system" fn(u32, *mut *mut c_void) -> i32,
+    create_line_gradient:
+        unsafe extern "system" fn(*const RectF, u32, u32, i32, i32, *mut *mut c_void) -> i32,
     delete_brush: unsafe extern "system" fn(*mut c_void) -> i32,
     create_pen1: unsafe extern "system" fn(u32, f32, i32, *mut *mut c_void) -> i32,
     delete_pen: unsafe extern "system" fn(*mut c_void) -> i32,
@@ -334,6 +336,7 @@ fn load_gdiplus(lib: Handle) -> Option<GdiPlus> {
             set_text_rendering_hint => "GdipSetTextRenderingHint": unsafe extern "system" fn(*mut c_void, i32) -> i32,
             set_compositing_quality => "GdipSetCompositingQuality": unsafe extern "system" fn(*mut c_void, i32) -> i32,
             create_solid_fill => "GdipCreateSolidFill": unsafe extern "system" fn(u32, *mut *mut c_void) -> i32,
+            create_line_gradient => "GdipCreateLineBrushFromRect": unsafe extern "system" fn(*const RectF, u32, u32, i32, i32, *mut *mut c_void) -> i32,
             delete_brush => "GdipDeleteBrush": unsafe extern "system" fn(*mut c_void) -> i32,
             create_pen1 => "GdipCreatePen1": unsafe extern "system" fn(u32, f32, i32, *mut *mut c_void) -> i32,
             delete_pen => "GdipDeletePen": unsafe extern "system" fn(*mut c_void) -> i32,
@@ -368,6 +371,16 @@ impl GdiPlus {
         unsafe {
             let mut b = std::ptr::null_mut();
             (self.create_solid_fill)(color, &mut b);
+            b
+        }
+    }
+
+    /// Vertical two-colour gradient brush filling the given rect (clamped at the edges).
+    unsafe fn gradient(&self, rect: RectF, top: u32, bottom: u32) -> Handle {
+        unsafe {
+            let mut b = std::ptr::null_mut();
+            // LinearGradientModeVertical = 1, WrapModeClamp = 4.
+            (self.create_line_gradient)(&rect, top, bottom, 1, 4, &mut b);
             b
         }
     }
@@ -603,6 +616,17 @@ pub fn set_data(enabled: bool, items: Vec<TaskbarItem>, accent: [u8; 3], style: 
 /// True once after the user clicked the taskbar panel (used to open the main window).
 pub fn take_clicked() -> bool {
     shared().clicked.swap(false, Ordering::SeqCst)
+}
+
+/// Horizontal metrics of the panel content at the given DPI scale:
+/// (side padding, icon width, icon-to-text gap, spacing between devices).
+fn metrics(scale: f32, style: UiStyle) -> (f32, f32, f32, f32) {
+    if style == UiStyle::Ios27 {
+        // A little more breathing room inside the Liquid Glass capsule.
+        (13.0 * scale, 18.0 * scale, 5.5 * scale, 14.0 * scale)
+    } else {
+        (11.0 * scale, 18.0 * scale, 5.5 * scale, 13.0 * scale)
+    }
 }
 
 /// Split the items into the ones that fit into `max_width` and the number of hidden ones.
@@ -888,10 +912,11 @@ unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], style: UiStyle,
         // Panel sits directly in the taskbar row: same visual height as its icons, transparent
         // background at rest, a soft glass pill only on hover.
         let panel_h = (((32.0 * scale).round() as i32).min(tb_h - (10.0 * scale).round() as i32)).max(20);
-        let pad_x = (11.0 * scale).round() as i32;
-        let icon_w = (18.0 * scale).round() as i32;
-        let icon_gap = (5.5 * scale).round() as i32;
-        let spacing = (13.0 * scale).round() as i32;
+        let (pad_xf, icon_wf, icon_gapf, spacingf) = metrics(scale, style);
+        let pad_x = pad_xf.round() as i32;
+        let icon_w = icon_wf.round() as i32;
+        let icon_gap = icon_gapf.round() as i32;
+        let spacing = spacingf.round() as i32;
         let max_w = ((430.0 * scale).round() as i32).min(tray_left - tb.left - 16);
         if max_w < 40 {
             return None;
@@ -1045,64 +1070,128 @@ unsafe fn draw_content(gp: &GdiPlus, g: Handle, d: &Display) {
         let ph = d.height as f32;
         let [ar, ag, ab] = d.accent;
         let (ar, ag, ab) = (ar as f32, ag as f32, ab as f32);
+        let scale = d.scale;
+        let ios = d.style == UiStyle::Ios27;
 
-        // Rest state: completely transparent background — the icons and percentages sit directly
-        // on the taskbar, like native tray items. On hover a soft glass pill fades in.
-        if d.hovered {
-            let ios = d.style == UiStyle::Ios27;
-            let r = if ios { ph * 0.5 } else { 9.0 * d.scale };
-            let pill = rounded_rect(gp, 0.5, 0.5, pw - 1.0, ph - 1.0, r);
-            if ios {
-                // iOS 27 Liquid Glass capsule: luminous tinted glass with a bright rim and a second
-                // inner highlight ring that suggests refracted thickness.
-                let c = gp.solid(argb(58, mixf(236.0, ar, 0.16) as u8, mixf(240.0, ag, 0.16) as u8, mixf(250.0, ab, 0.16) as u8));
-                (gp.fill_path)(g, c, pill);
-                (gp.delete_brush)(c);
-                let pen = gp.pen(argb(118, 255, 255, 255), 1.0);
-                (gp.draw_path)(g, pen, pill);
-                (gp.delete_pen)(pen);
-                let inner = rounded_rect(gp, 1.7, 1.7, pw - 3.4, ph - 3.4, ((ph - 3.4) * 0.5).max(2.0));
-                let pen2 = gp.pen(argb(48, 255, 255, 255), 1.0);
-                (gp.draw_path)(g, pen2, inner);
-                (gp.delete_pen)(pen2);
-                (gp.delete_path)(inner);
-            } else {
-                let c = gp.solid(argb(52, mixf(70.0, ar, 0.30) as u8, mixf(76.0, ag, 0.30) as u8, mixf(104.0, ab, 0.32) as u8));
-                (gp.fill_path)(g, c, pill);
-                (gp.delete_brush)(c);
-                let pen = gp.pen(argb(84, 255, 255, 255), 1.0);
-                (gp.draw_path)(g, pen, pill);
-                (gp.delete_pen)(pen);
+        if ios {
+            // iOS 27 Liquid Glass capsule: always visible on the taskbar as a floating glass pill,
+            // slightly brighter with an accent halo on hover. It sits inset inside the layered
+            // window so the soft shadow and bevel have room around it.
+            let mx = 1.0 * scale;
+            let my = 2.0 * scale;
+            let (cx, cy0, cw, ch) = (mx, my, pw - mx * 2.0, ph - my * 2.0);
+            let r = ch * 0.5;
+            let hover = d.hovered;
+
+            // Soft dark drop shadow hugging the bottom edge.
+            for (grow, alpha) in [(1.4f32, 12u8), (0.7, 20)] {
+                let e = grow * scale;
+                let p = rounded_rect(gp, cx - e, cy0 - e + 0.45 * scale, cw + e * 2.0, ch + e * 2.0, r + e);
+                let b = gp.solid(argb(if hover { alpha + 4 } else { alpha }, 0, 0, 0));
+                (gp.fill_path)(g, b, p);
+                (gp.delete_brush)(b);
+                (gp.delete_path)(p);
             }
+            if hover {
+                // Tinted halo around the capsule on hover.
+                let e = 1.15 * scale;
+                let p = rounded_rect(gp, cx - e, cy0 - e + 0.35 * scale, cw + e * 2.0, ch + e * 2.0, r + e);
+                let b = gp.solid(argb(46, ar as u8, ag as u8, ab as u8));
+                (gp.fill_path)(g, b, p);
+                (gp.delete_brush)(b);
+                (gp.delete_path)(p);
+            }
+
+            // Glass body: lighter luminous top fading into smoked accent-tinted glass at the bottom.
+            let tint = if hover { 0.40 } else { 0.30 };
+            let (top_a, bot_a) = if hover { (134u8, 148u8) } else { (110, 118) };
+            let top = argb(top_a, mixf(156.0, ar, tint) as u8, mixf(162.0, ag, tint) as u8, mixf(192.0, ab, tint) as u8);
+            let bot = argb(bot_a, mixf(28.0, ar, tint) as u8, mixf(30.0, ag, tint) as u8, mixf(44.0, ab, tint) as u8);
+            let body = rounded_rect(gp, cx, cy0, cw, ch, r);
+            let grad = gp.gradient(RectF { x: cx, y: cy0, width: cw, height: ch }, top, bot);
+            if !grad.is_null() {
+                (gp.fill_path)(g, grad, body);
+                (gp.delete_brush)(grad);
+            } else {
+                let b = gp.solid(bot);
+                (gp.fill_path)(g, b, body);
+                (gp.delete_brush)(b);
+            }
+            if hover {
+                let b = gp.solid(argb(30, 255, 255, 255));
+                (gp.fill_path)(g, b, body);
+                (gp.delete_brush)(b);
+            }
+            (gp.delete_path)(body);
+
+            // Outer glass rim.
+            let rim = rounded_rect(gp, cx + 0.5, cy0 + 0.5, cw - 1.0, ch - 1.0, (r - 0.5).max(1.0));
+            let pen = gp.pen(argb(if hover { 150 } else { 116 }, 255, 255, 255), 1.0);
+            (gp.draw_path)(g, pen, rim);
+            (gp.delete_pen)(pen);
+            (gp.delete_path)(rim);
+
+            // Inner highlight ring suggesting refracted thickness.
+            let inset = 2.4 * scale;
+            let inner = rounded_rect(gp, cx + inset, cy0 + inset, cw - inset * 2.0, ch - inset * 2.0, (r - inset).max(2.0));
+            let pen = gp.pen(argb(if hover { 64 } else { 46 }, 255, 255, 255), 1.0);
+            (gp.draw_path)(g, pen, inner);
+            (gp.delete_pen)(pen);
+            (gp.delete_path)(inner);
+
+            // Bright specular arc along the top edge.
+            let a = 1.2 * scale;
+            let arc = gp.path();
+            (gp.add_path_arc)(arc, cx + a, cy0 + a, cw - a * 2.0, ch - a * 2.0, 198.0, 144.0);
+            let pen = gp.pen(argb(if hover { 232 } else { 194 }, 255, 255, 255), 1.35 * scale);
+            (gp.draw_path)(g, pen, arc);
+            (gp.delete_pen)(pen);
+            (gp.delete_path)(arc);
+
+            // Subtle bounce light along the bottom edge.
+            let b = 2.0 * scale;
+            let arc = gp.path();
+            (gp.add_path_arc)(arc, cx + b, cy0 + b, cw - b * 2.0, ch - b * 2.0, 26.0, 128.0);
+            let pen = gp.pen(argb(if hover { 86 } else { 54 }, 255, 255, 255), 1.0);
+            (gp.draw_path)(g, pen, arc);
+            (gp.delete_pen)(pen);
+            (gp.delete_path)(arc);
+        } else if d.hovered {
+            // Aurora Glass: transparent at rest — icons and percentages sit directly on the
+            // taskbar like native tray items; on hover a soft glass pill fades in.
+            let r = 9.0 * scale;
+            let pill = rounded_rect(gp, 0.5, 0.5, pw - 1.0, ph - 1.0, r);
+            let c = gp.solid(argb(52, mixf(70.0, ar, 0.30) as u8, mixf(76.0, ag, 0.30) as u8, mixf(104.0, ab, 0.32) as u8));
+            (gp.fill_path)(g, c, pill);
+            (gp.delete_brush)(c);
+            let pen = gp.pen(argb(84, 255, 255, 255), 1.0);
+            (gp.draw_path)(g, pen, pill);
+            (gp.delete_pen)(pen);
             (gp.delete_path)(pill);
         }
 
-        // Devices: anti-aliased vector icons + bold percentages, vertically centred in the taskbar.
-        let scale = d.scale;
-        let pad_x = 11.0 * scale;
-        let icon_w = 18.0 * scale;
-        let gap = 5.5 * scale;
-        let spacing = 13.0 * scale;
+        // Devices: anti-aliased vector icons + bold percentages, vertically centred in the panel.
+        let (pad_x, icon_w, gap, spacing) = metrics(scale, d.style);
         let cy = ph / 2.0;
         let mut x = pad_x;
 
         let ctx = create_text_ctx(gp, scale);
         if let Some(t) = ctx.as_ref() {
-            let text_brush = gp.solid(argb(252, 248, 250, 255));
-            let plus_brush = gp.solid(argb(205, 205, 212, 228));
-            let icon_pen = gp.pen(argb(238, 224, 230, 245), 1.55 * scale);
-            let icon_fill = gp.solid(argb(230, 224, 230, 245));
+            let text_brush = gp.solid(argb(253, 250, 251, 255));
+            let plus_brush = gp.solid(argb(214, 226, 232, 246));
+            let icon_pen = gp.pen(argb(244, 236, 241, 252), if ios { 1.62 } else { 1.55 } * scale);
+            let icon_fill = gp.solid(argb(240, 235, 240, 251));
             let bolt_brush = gp.solid(argb(
-                250,
-                mixf(ar, 255.0, 0.4) as u8,
-                mixf(ag, 255.0, 0.4) as u8,
-                mixf(ab, 255.0, 0.4) as u8,
+                252,
+                mixf(ar, 255.0, 0.45) as u8,
+                mixf(ag, 255.0, 0.45) as u8,
+                mixf(ab, 255.0, 0.45) as u8,
             ));
             for it in &d.items {
                 let label = format!("{}%", it.capacity);
                 let bb = measure_text(gp, g, t, &label);
-                let cx = x + icon_w / 2.0;
-                draw_icon(gp, g, cx, cy, scale, it.kind, icon_pen, icon_fill, bolt_brush, it.charging);
+                let icx = x + icon_w / 2.0;
+                draw_icon(gp, g, icx, cy, scale, it.kind, icon_pen, icon_fill, bolt_brush, it.charging);
                 draw_text(gp, g, t, text_brush, &label, &bb, x + icon_w + gap, cy);
                 x += icon_w + gap + bb.width + spacing;
             }
