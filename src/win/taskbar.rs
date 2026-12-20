@@ -3,7 +3,7 @@
 //! to the clock (crisp per-pixel alpha glass via GDI+ into a layered window; no UI loop, redrawn
 //! only when readings/taskbar geometry change). Clicking the panel opens the main Battery Hub window.
 
-use crate::model::{DeviceKind, UiStyle};
+use crate::model::{DeviceKind, TaskbarStyle, TaskbarTint};
 use std::cell::OnceCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
@@ -510,12 +510,29 @@ pub struct TaskbarItem {
     pub charging: bool,
 }
 
+/// User-configurable appearance of the taskbar charge panel.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TaskbarOptions {
+    /// Capsule style: Dynamic Island (black), Liquid Glass or transparent-at-rest Blend.
+    pub style: TaskbarStyle,
+    /// Capsule colour: black/graphite or tinted with the active accent.
+    pub tint: TaskbarTint,
+    /// Green activity LED inside the Dynamic Island capsule.
+    pub led: bool,
+}
+
+impl Default for TaskbarOptions {
+    fn default() -> Self {
+        Self { style: TaskbarStyle::DynamicIsland, tint: TaskbarTint::Black, led: true }
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Snapshot {
     enabled: bool,
     items: Vec<TaskbarItem>,
     accent: [u8; 3],
-    style: UiStyle,
+    options: TaskbarOptions,
 }
 
 #[derive(Clone, Default)]
@@ -530,7 +547,7 @@ struct Display {
     items: Vec<TaskbarItem>,
     plus: usize,
     accent: [u8; 3],
-    style: UiStyle,
+    options: TaskbarOptions,
     hovered: bool,
 }
 
@@ -590,9 +607,9 @@ pub fn start(wake: Arc<dyn Fn() + Send + Sync>) {
 }
 
 /// Update what the taskbar panel shows. Cheap when nothing changed (no window message is sent).
-pub fn set_data(enabled: bool, items: Vec<TaskbarItem>, accent: [u8; 3], style: UiStyle) {
+pub fn set_data(enabled: bool, items: Vec<TaskbarItem>, accent: [u8; 3], options: TaskbarOptions) {
     let shared = shared();
-    let next = Snapshot { enabled, items, accent, style };
+    let next = Snapshot { enabled, items, accent, options };
     let changed = {
         let mut s = shared.snapshot.lock().unwrap();
         if *s == next {
@@ -620,16 +637,34 @@ pub fn take_clicked() -> bool {
 
 /// Horizontal metrics of the panel content at the given DPI scale:
 /// (side padding, icon width, icon-to-text gap, spacing between devices).
-fn metrics(scale: f32, style: UiStyle) -> (f32, f32, f32, f32) {
-    if style == UiStyle::Ios27 {
+fn metrics(scale: f32, style: TaskbarStyle) -> (f32, f32, f32, f32) {
+    match style {
+        // Compact island: LED dot + tight groups (icon, percentage, bolt).
+        TaskbarStyle::DynamicIsland => (11.0 * scale, 18.0 * scale, 5.2 * scale, 12.5 * scale),
         // A little more breathing room inside the Liquid Glass capsule.
-        (13.0 * scale, 18.0 * scale, 5.5 * scale, 14.0 * scale)
-    } else {
-        (11.0 * scale, 18.0 * scale, 5.5 * scale, 13.0 * scale)
+        TaskbarStyle::LiquidGlass => (13.0 * scale, 18.0 * scale, 5.5 * scale, 14.0 * scale),
+        // Native taskbar-like spacing for the transparent mode.
+        TaskbarStyle::Blend => (11.0 * scale, 18.0 * scale, 5.5 * scale, 13.0 * scale),
     }
 }
 
+/// Extra width taken by the green activity LED at the left of the Dynamic Island capsule.
+fn led_extra(scale: f32, options: TaskbarOptions) -> f32 {
+    if options.style == TaskbarStyle::DynamicIsland && options.led {
+        15.0 * scale
+    } else {
+        0.0
+    }
+}
+
+/// Gap before and width of the green charging bolt that follows the percentage in Dynamic Island.
+fn bolt_metrics(scale: f32) -> (f32, f32) {
+    (3.2 * scale, 5.3 * scale)
+}
+
 /// Split the items into the ones that fit into `max_width` and the number of hidden ones.
+/// `bolt_gap`/`bolt_w` reserve room after the percentage for charging devices (0 disables it).
+#[allow(clippy::too_many_arguments)]
 fn fit_items(
     items: &[TaskbarItem],
     max_width: i32,
@@ -637,9 +672,17 @@ fn fit_items(
     icon_w: i32,
     icon_gap: i32,
     spacing: i32,
+    bolt_gap: i32,
+    bolt_w: i32,
     measure: &dyn Fn(&str) -> i32,
 ) -> (usize, usize, i32) {
-    let mut widths: Vec<i32> = items.iter().map(|it| icon_w + icon_gap + measure(&format!("{}%", it.capacity))).collect();
+    let mut widths: Vec<i32> = items
+        .iter()
+        .map(|it| {
+            let bolt = if it.charging && bolt_w > 0 { bolt_gap + bolt_w } else { 0 };
+            icon_w + icon_gap + measure(&format!("{}%", it.capacity)) + bolt
+        })
+        .collect();
     let mut n = items.len();
     let total = |n: usize, plus: usize, widths: &[i32]| -> i32 {
         let mut w = pad * 2;
@@ -852,7 +895,7 @@ unsafe fn update_window(hwnd: Hwnd, shared: &Arc<Shared>, from_timer: bool) {
         let mut visible = false;
         let mut display = Display::default();
         if snap.enabled && !snap.items.is_empty() && !suppressed && tb_ok {
-            if let Some(mut d) = compute_layout(&snap.items, snap.accent, snap.style, tb, tray_left) {
+            if let Some(mut d) = compute_layout(&snap.items, snap.accent, snap.options, tb, tray_left) {
                 d.hovered = shared.hovered.load(Ordering::SeqCst);
                 display = d;
                 visible = true;
@@ -868,7 +911,7 @@ unsafe fn update_window(hwnd: Hwnd, shared: &Arc<Shared>, from_timer: bool) {
                 || display.items != old.items
                 || display.plus != old.plus
                 || display.accent != old.accent
-                || display.style != old.style
+                || display.options != old.options
                 || display.hovered != old.hovered
                 || (display.scale - old.scale).abs() > f32::EPSILON
         };
@@ -905,18 +948,26 @@ unsafe fn update_window(hwnd: Hwnd, shared: &Arc<Shared>, from_timer: bool) {
 }
 
 /// Returns a display + position if the panel should be visible.
-unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], style: UiStyle, tb: Rect, tray_left: i32) -> Option<Display> {
+unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], options: TaskbarOptions, tb: Rect, tray_left: i32) -> Option<Display> {
     unsafe {
         let tb_h = tb.bottom - tb.top;
         let scale = (tb_h as f32 / 48.0).clamp(0.8, 3.0);
-        // Panel sits directly in the taskbar row: same visual height as its icons, transparent
-        // background at rest, a soft glass pill only on hover.
+        // Panel sits in the taskbar row at the same visual height as its icons (capsule or
+        // transparent icons depending on the chosen style).
         let panel_h = (((32.0 * scale).round() as i32).min(tb_h - (10.0 * scale).round() as i32)).max(20);
-        let (pad_xf, icon_wf, icon_gapf, spacingf) = metrics(scale, style);
+        let (pad_xf, icon_wf, icon_gapf, spacingf) = metrics(scale, options.style);
         let pad_x = pad_xf.round() as i32;
         let icon_w = icon_wf.round() as i32;
         let icon_gap = icon_gapf.round() as i32;
         let spacing = spacingf.round() as i32;
+        let led_i = led_extra(scale, options).round() as i32;
+        let island = options.style == TaskbarStyle::DynamicIsland;
+        let (bolt_gapf, bolt_wf) = bolt_metrics(scale);
+        let (bolt_gap, bolt_w) = if island {
+            (bolt_gapf.round() as i32, bolt_wf.round() as i32)
+        } else {
+            (0, 0)
+        };
         let max_w = ((430.0 * scale).round() as i32).min(tray_left - tb.left - 16);
         if max_w < 40 {
             return None;
@@ -941,7 +992,8 @@ unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], style: UiStyle,
             let gp = c.get()?;
             let ctx = create_text_ctx(gp, scale)?;
             let measure = |text: &str| -> i32 { measure_text(gp, g, &ctx, text).width.ceil() as i32 };
-            let res = fit_items(items, max_w, pad_x, icon_w, icon_gap, spacing, &measure);
+            let fit_max = (max_w - led_i).max(20);
+            let res = fit_items(items, fit_max, pad_x, icon_w, icon_gap, spacing, bolt_gap, bolt_w, &measure);
             free_text_ctx(gp, ctx);
             Some(res)
         })?;
@@ -955,7 +1007,7 @@ unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], style: UiStyle,
             return None;
         }
 
-        let panel_w = panel_w.max(40);
+        let panel_w = (panel_w + led_i).max(40);
         let width = panel_w;
         let height = panel_h;
         let mut x = tray_left - (4.0 * scale).round() as i32 - width;
@@ -974,7 +1026,7 @@ unsafe fn compute_layout(items: &[TaskbarItem], accent: [u8; 3], style: UiStyle,
             items: items[..n].to_vec(),
             plus,
             accent,
-            style,
+            options,
             hovered: false,
         })
     }
@@ -1071,19 +1123,84 @@ unsafe fn draw_content(gp: &GdiPlus, g: Handle, d: &Display) {
         let [ar, ag, ab] = d.accent;
         let (ar, ag, ab) = (ar as f32, ag as f32, ab as f32);
         let scale = d.scale;
-        let ios = d.style == UiStyle::Ios27;
+        let opts = d.options;
+        let hover = d.hovered;
+        let island = opts.style == TaskbarStyle::DynamicIsland;
+        let glass = opts.style == TaskbarStyle::LiquidGlass;
+        let accented = opts.tint == TaskbarTint::Accent;
 
-        if ios {
-            // iOS 27 Liquid Glass capsule: always visible on the taskbar as a floating glass pill,
-            // slightly brighter with an accent halo on hover. It sits inset inside the layered
-            // window so the soft shadow and bevel have room around it.
+        if island {
+            // Dynamic Island: opaque black (or accent-tinted) capsule floating on the taskbar with
+            // a hairline rim, subtle top gloss and soft shadow; on hover it lifts with a soft halo.
             let mx = 1.0 * scale;
             let my = 2.0 * scale;
             let (cx, cy0, cw, ch) = (mx, my, pw - mx * 2.0, ph - my * 2.0);
             let r = ch * 0.5;
-            let hover = d.hovered;
 
-            // Soft dark drop shadow hugging the bottom edge.
+            for (grow, alpha) in [(1.4f32, 14u8), (0.7, 24)] {
+                let e = grow * scale;
+                let p = rounded_rect(gp, cx - e, cy0 - e + 0.45 * scale, cw + e * 2.0, ch + e * 2.0, r + e);
+                let b = gp.solid(argb(if hover { alpha + 6 } else { alpha }, 0, 0, 0));
+                (gp.fill_path)(g, b, p);
+                (gp.delete_brush)(b);
+                (gp.delete_path)(p);
+            }
+            if hover {
+                let e = 1.15 * scale;
+                let p = rounded_rect(gp, cx - e, cy0 - e + 0.35 * scale, cw + e * 2.0, ch + e * 2.0, r + e);
+                let (hr, hg, hb) = if accented { (ar, ag, ab) } else { (210.0, 214.0, 232.0) };
+                let b = gp.solid(argb(if accented { 48 } else { 30 }, hr as u8, hg as u8, hb as u8));
+                (gp.fill_path)(g, b, p);
+                (gp.delete_brush)(b);
+                (gp.delete_path)(p);
+            }
+
+            let tint = if accented { if hover { 0.42 } else { 0.32 } } else { 0.0 };
+            let (top_rgb, bot_rgb) = if accented {
+                (
+                    (mixf(40.0, ar, tint), mixf(42.0, ag, tint), mixf(58.0, ab, tint)),
+                    (mixf(12.0, ar, tint * 0.8), mixf(13.0, ag, tint * 0.8), mixf(20.0, ab, tint * 0.8)),
+                )
+            } else if hover {
+                ((36.0, 37.0, 44.0), (11.0, 11.0, 15.0))
+            } else {
+                ((25.0, 26.0, 32.0), (6.0, 6.0, 9.0))
+            };
+            let top = argb(250, top_rgb.0 as u8, top_rgb.1 as u8, top_rgb.2 as u8);
+            let bot = argb(252, bot_rgb.0 as u8, bot_rgb.1 as u8, bot_rgb.2 as u8);
+            let body = rounded_rect(gp, cx, cy0, cw, ch, r);
+            let grad = gp.gradient(RectF { x: cx, y: cy0, width: cw, height: ch }, top, bot);
+            if !grad.is_null() {
+                (gp.fill_path)(g, grad, body);
+                (gp.delete_brush)(grad);
+            } else {
+                let b = gp.solid(bot);
+                (gp.fill_path)(g, b, body);
+                (gp.delete_brush)(b);
+            }
+            (gp.delete_path)(body);
+
+            let rim = rounded_rect(gp, cx + 0.5, cy0 + 0.5, cw - 1.0, ch - 1.0, (r - 0.5).max(1.0));
+            let pen = gp.pen(argb(if hover { 88 } else { 46 }, 255, 255, 255), 1.0);
+            (gp.draw_path)(g, pen, rim);
+            (gp.delete_pen)(pen);
+            (gp.delete_path)(rim);
+            // Subtle top gloss arc (inner white sheen of the island).
+            let a = 1.2 * scale;
+            let arc = gp.path();
+            (gp.add_path_arc)(arc, cx + a, cy0 + a, cw - a * 2.0, ch - a * 2.0, 202.0, 136.0);
+            let pen = gp.pen(argb(if hover { 68 } else { 42 }, 255, 255, 255), 1.2 * scale);
+            (gp.draw_path)(g, pen, arc);
+            (gp.delete_pen)(pen);
+            (gp.delete_path)(arc);
+        } else if glass {
+            // iOS 27 Liquid Glass capsule: gradient glass, bright rim, inner refraction ring and
+            // soft shadow; the tint can be neutral (Black) or follow the active accent.
+            let mx = 1.0 * scale;
+            let my = 2.0 * scale;
+            let (cx, cy0, cw, ch) = (mx, my, pw - mx * 2.0, ph - my * 2.0);
+            let r = ch * 0.5;
+
             for (grow, alpha) in [(1.4f32, 12u8), (0.7, 20)] {
                 let e = grow * scale;
                 let p = rounded_rect(gp, cx - e, cy0 - e + 0.45 * scale, cw + e * 2.0, ch + e * 2.0, r + e);
@@ -1093,20 +1210,29 @@ unsafe fn draw_content(gp: &GdiPlus, g: Handle, d: &Display) {
                 (gp.delete_path)(p);
             }
             if hover {
-                // Tinted halo around the capsule on hover.
                 let e = 1.15 * scale;
                 let p = rounded_rect(gp, cx - e, cy0 - e + 0.35 * scale, cw + e * 2.0, ch + e * 2.0, r + e);
-                let b = gp.solid(argb(46, ar as u8, ag as u8, ab as u8));
+                let (hr, hg, hb) = if accented { (ar, ag, ab) } else { (210.0, 214.0, 232.0) };
+                let b = gp.solid(argb(if accented { 46 } else { 32 }, hr as u8, hg as u8, hb as u8));
                 (gp.fill_path)(g, b, p);
                 (gp.delete_brush)(b);
                 (gp.delete_path)(p);
             }
 
-            // Glass body: lighter luminous top fading into smoked accent-tinted glass at the bottom.
-            let tint = if hover { 0.40 } else { 0.30 };
+            let tint = if accented { if hover { 0.40 } else { 0.30 } } else { 0.0 };
             let (top_a, bot_a) = if hover { (134u8, 148u8) } else { (110, 118) };
-            let top = argb(top_a, mixf(156.0, ar, tint) as u8, mixf(162.0, ag, tint) as u8, mixf(192.0, ab, tint) as u8);
-            let bot = argb(bot_a, mixf(28.0, ar, tint) as u8, mixf(30.0, ag, tint) as u8, mixf(44.0, ab, tint) as u8);
+            let (tr, tg, tb) = if accented {
+                (mixf(156.0, ar, tint), mixf(162.0, ag, tint), mixf(192.0, ab, tint))
+            } else {
+                (158.0, 162.0, 180.0)
+            };
+            let (br, bg, bb) = if accented {
+                (mixf(28.0, ar, tint), mixf(30.0, ag, tint), mixf(44.0, ab, tint))
+            } else {
+                (24.0, 26.0, 36.0)
+            };
+            let top = argb(top_a, tr as u8, tg as u8, tb as u8);
+            let bot = argb(bot_a, br as u8, bg as u8, bb as u8);
             let body = rounded_rect(gp, cx, cy0, cw, ch, r);
             let grad = gp.gradient(RectF { x: cx, y: cy0, width: cw, height: ch }, top, bot);
             if !grad.is_null() {
@@ -1124,14 +1250,12 @@ unsafe fn draw_content(gp: &GdiPlus, g: Handle, d: &Display) {
             }
             (gp.delete_path)(body);
 
-            // Outer glass rim.
             let rim = rounded_rect(gp, cx + 0.5, cy0 + 0.5, cw - 1.0, ch - 1.0, (r - 0.5).max(1.0));
             let pen = gp.pen(argb(if hover { 150 } else { 116 }, 255, 255, 255), 1.0);
             (gp.draw_path)(g, pen, rim);
             (gp.delete_pen)(pen);
             (gp.delete_path)(rim);
 
-            // Inner highlight ring suggesting refracted thickness.
             let inset = 2.4 * scale;
             let inner = rounded_rect(gp, cx + inset, cy0 + inset, cw - inset * 2.0, ch - inset * 2.0, (r - inset).max(2.0));
             let pen = gp.pen(argb(if hover { 64 } else { 46 }, 255, 255, 255), 1.0);
@@ -1139,7 +1263,6 @@ unsafe fn draw_content(gp: &GdiPlus, g: Handle, d: &Display) {
             (gp.delete_pen)(pen);
             (gp.delete_path)(inner);
 
-            // Bright specular arc along the top edge.
             let a = 1.2 * scale;
             let arc = gp.path();
             (gp.add_path_arc)(arc, cx + a, cy0 + a, cw - a * 2.0, ch - a * 2.0, 198.0, 144.0);
@@ -1148,7 +1271,6 @@ unsafe fn draw_content(gp: &GdiPlus, g: Handle, d: &Display) {
             (gp.delete_pen)(pen);
             (gp.delete_path)(arc);
 
-            // Subtle bounce light along the bottom edge.
             let b = 2.0 * scale;
             let arc = gp.path();
             (gp.add_path_arc)(arc, cx + b, cy0 + b, cw - b * 2.0, ch - b * 2.0, 26.0, 128.0);
@@ -1156,56 +1278,103 @@ unsafe fn draw_content(gp: &GdiPlus, g: Handle, d: &Display) {
             (gp.draw_path)(g, pen, arc);
             (gp.delete_pen)(pen);
             (gp.delete_path)(arc);
-        } else if d.hovered {
-            // Aurora Glass: transparent at rest — icons and percentages sit directly on the
-            // taskbar like native tray items; on hover a soft glass pill fades in.
+        } else if hover {
+            // Blend (transparent at rest): icons sit directly on the taskbar; on hover a soft glass
+            // pill fades in — neutral black glass or tinted with the accent.
             let r = 9.0 * scale;
             let pill = rounded_rect(gp, 0.5, 0.5, pw - 1.0, ph - 1.0, r);
-            let c = gp.solid(argb(52, mixf(70.0, ar, 0.30) as u8, mixf(76.0, ag, 0.30) as u8, mixf(104.0, ab, 0.32) as u8));
+            let c = if accented {
+                gp.solid(argb(52, mixf(70.0, ar, 0.30) as u8, mixf(76.0, ag, 0.30) as u8, mixf(104.0, ab, 0.32) as u8))
+            } else {
+                gp.solid(argb(86, 24, 25, 32))
+            };
             (gp.fill_path)(g, c, pill);
             (gp.delete_brush)(c);
-            let pen = gp.pen(argb(84, 255, 255, 255), 1.0);
+            let pen = gp.pen(argb(if accented { 84 } else { 70 }, 255, 255, 255), 1.0);
             (gp.draw_path)(g, pen, pill);
             (gp.delete_pen)(pen);
             (gp.delete_path)(pill);
         }
 
         // Devices: anti-aliased vector icons + bold percentages, vertically centred in the panel.
-        let (pad_x, icon_w, gap, spacing) = metrics(scale, d.style);
+        let (pad_x, icon_w, gap, spacing) = metrics(scale, opts.style);
         let cy = ph / 2.0;
-        let mut x = pad_x;
+        let led_w = led_extra(scale, opts);
+        let mut x = pad_x + led_w;
+
+        // Green activity LED at the left edge of the Dynamic Island capsule (with a soft glow).
+        if island && opts.led {
+            let lx = pad_x + 3.4 * scale;
+            for (diam, alpha) in [(15.0f32, 34u8), (9.6, 76), (6.2, 255)] {
+                let e = gp.solid(argb(alpha, 48, 209, 88));
+                let p = gp.path();
+                (gp.add_path_ellipse)(p, lx - diam * 0.5 * scale, cy - diam * 0.5 * scale, diam * scale, diam * scale);
+                (gp.fill_path)(g, e, p);
+                (gp.delete_path)(p);
+                (gp.delete_brush)(e);
+            }
+        }
 
         let ctx = create_text_ctx(gp, scale);
         if let Some(t) = ctx.as_ref() {
             let text_brush = gp.solid(argb(253, 250, 251, 255));
+            let charge_text_brush = gp.solid(argb(255, 141, 240, 168));
             let plus_brush = gp.solid(argb(214, 226, 232, 246));
-            let icon_pen = gp.pen(argb(244, 236, 241, 252), if ios { 1.62 } else { 1.55 } * scale);
+            let icon_pen = gp.pen(argb(244, 236, 241, 252), if glass { 1.62 } else { 1.58 } * scale);
             let icon_fill = gp.solid(argb(240, 235, 240, 251));
-            let bolt_brush = gp.solid(argb(
+            let corner_bolt = gp.solid(argb(
                 252,
                 mixf(ar, 255.0, 0.45) as u8,
                 mixf(ag, 255.0, 0.45) as u8,
                 mixf(ab, 255.0, 0.45) as u8,
             ));
+            let green_bolt = gp.solid(argb(255, 94, 229, 138));
+            let (bolt_gap, bolt_w) = bolt_metrics(scale);
             for it in &d.items {
                 let label = format!("{}%", it.capacity);
                 let bb = measure_text(gp, g, t, &label);
                 let icx = x + icon_w / 2.0;
-                draw_icon(gp, g, icx, cy, scale, it.kind, icon_pen, icon_fill, bolt_brush, it.charging);
-                draw_text(gp, g, t, text_brush, &label, &bb, x + icon_w + gap, cy);
-                x += icon_w + gap + bb.width + spacing;
+                // Dynamic Island draws the charging bolt after the percentage (like the reference);
+                // the other styles keep a small accent bolt on the icon corner.
+                let icon_charging = it.charging && !island;
+                draw_icon(gp, g, icx, cy, scale, it.kind, icon_pen, icon_fill, corner_bolt, icon_charging);
+                let tleft = x + icon_w + gap;
+                let brush = if island && it.charging { charge_text_brush } else { text_brush };
+                draw_text(gp, g, t, brush, &label, &bb, tleft, cy);
+                if island && it.charging {
+                    let k = 3.0 * scale;
+                    let bx = tleft + bb.width + bolt_gap + 0.85 * k;
+                    let bolt = gp.path();
+                    let pts = [
+                        PointF { x: bx + 0.35 * k, y: cy - 1.3 * k },
+                        PointF { x: bx - 0.85 * k, y: cy + 0.15 * k },
+                        PointF { x: bx - 0.1 * k, y: cy + 0.15 * k },
+                        PointF { x: bx - 0.4 * k, y: cy + 1.3 * k },
+                        PointF { x: bx + 0.9 * k, y: cy - 0.2 * k },
+                        PointF { x: bx + 0.15 * k, y: cy - 0.2 * k },
+                    ];
+                    (gp.add_path_line2)(bolt, pts.as_ptr(), pts.len() as i32);
+                    (gp.close_path_figure)(bolt);
+                    (gp.fill_path)(g, green_bolt, bolt);
+                    (gp.delete_path)(bolt);
+                }
+                x += icon_w + gap + bb.width
+                    + if island && it.charging { bolt_gap + bolt_w } else { 0.0 }
+                    + spacing;
             }
             if d.plus > 0 {
                 let label = format!("+{}", d.plus);
                 let bb = measure_text(gp, g, t, &label);
-                let tx = if d.items.is_empty() { pad_x } else { x };
+                let tx = if d.items.is_empty() { pad_x + led_w } else { x };
                 draw_text(gp, g, t, plus_brush, &label, &bb, tx, cy);
             }
             (gp.delete_brush)(text_brush);
+            (gp.delete_brush)(charge_text_brush);
             (gp.delete_brush)(plus_brush);
             (gp.delete_pen)(icon_pen);
             (gp.delete_brush)(icon_fill);
-            (gp.delete_brush)(bolt_brush);
+            (gp.delete_brush)(corner_bolt);
+            (gp.delete_brush)(green_bolt);
         }
         if let Some(t) = ctx {
             free_text_ctx(gp, t);
@@ -1336,17 +1505,38 @@ mod tests {
         let items = vec![item(10), item(20), item(30), item(40), item(50)];
         let measure = |text: &str| -> i32 { (text.chars().count() as i32) * 8 };
         // 5 items × (18 + 5 + 24) + 4 × 13 + 2 × 13 = 235 + 52 + 26 = 313 — fits.
-        let (n, plus, w) = fit_items(&items, 400, 13, 18, 5, 13, &measure);
+        let (n, plus, w) = fit_items(&items, 400, 13, 18, 5, 13, 0, 0, &measure);
         assert_eq!((n, plus, w), (5, 0, 313));
         // Narrow panel: only what fits; the rest becomes "+N".
-        let (n, plus, w) = fit_items(&items, 200, 13, 18, 5, 13, &measure);
+        let (n, plus, w) = fit_items(&items, 200, 13, 18, 5, 13, 0, 0, &measure);
         assert!(n >= 1 && n < 5);
         assert_eq!(plus, 5 - n);
         assert!(w <= 200, "width {w} > 200");
         // Even one item fits when max_width is tiny.
-        let (n, plus, _) = fit_items(&items[..1], 10, 13, 18, 5, 13, &measure);
+        let (n, plus, _) = fit_items(&items[..1], 10, 13, 18, 5, 13, 0, 0, &measure);
         assert_eq!((n, plus), (1, 0));
         // No items at all.
-        assert_eq!(fit_items(&[], 200, 13, 18, 5, 13, &measure), (0, 0, 26));
+        assert_eq!(fit_items(&[], 200, 13, 18, 5, 13, 0, 0, &measure), (0, 0, 26));
+    }
+
+    #[test]
+    fn dynamic_island_reserves_room_for_led_and_charging_bolt() {
+        let measure = |text: &str| -> i32 { (text.chars().count() as i32) * 8 };
+        let charging = TaskbarItem { kind: DeviceKind::Controller, capacity: 42, charging: true };
+        let plain = item(42);
+        // Without a bolt: pad*2 (22) + icon 18 + gap 5 + "42%" 24 = 69.
+        assert_eq!(fit_items(&[plain], 400, 11, 18, 5, 13, 0, 0, &measure).2, 69);
+        // Dynamic Island reserves gap 3 + bolt 5 after a charging percentage:
+        // 22 + 47 (first) + 13 (spacing) + 47 + 8 (bolt) = 137.
+        assert_eq!(fit_items(&[plain, charging], 400, 11, 18, 5, 13, 3, 5, &measure).2, 137);
+        // The green LED adds a fixed 15 px lead-in only for the Dynamic Island style when enabled.
+        let island = TaskbarOptions::default();
+        assert_eq!(led_extra(1.0, island), 15.0);
+        assert_eq!(led_extra(1.0, TaskbarOptions { led: false, ..island }), 0.0);
+        assert_eq!(led_extra(1.0, TaskbarOptions { style: TaskbarStyle::LiquidGlass, ..island }), 0.0);
+        assert_eq!(led_extra(1.0, TaskbarOptions { style: TaskbarStyle::Blend, ..island }), 0.0);
+        // Style defaults: black Dynamic Island with LED, accent-tinted is opt-in.
+        assert_eq!(island.tint, TaskbarTint::Black);
+        assert!(island.led);
     }
 }

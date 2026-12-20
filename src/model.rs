@@ -713,6 +713,53 @@ impl TrayColor {
     }
 }
 
+/// Visual style of the charge panel on the taskbar next to the clock.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarStyle {
+    /// Black "Dynamic Island" capsule with a green activity LED and green charging indicator.
+    #[default]
+    DynamicIsland,
+    /// iOS 27 Liquid Glass capsule (tinted gradient glass, bright rim, soft shadow).
+    LiquidGlass,
+    /// Transparent at rest, soft glass pill only on hover (classic Aurora Glass behaviour).
+    Blend,
+}
+
+impl TaskbarStyle {
+    pub const ALL: [TaskbarStyle; 3] = [TaskbarStyle::DynamicIsland, TaskbarStyle::LiquidGlass, TaskbarStyle::Blend];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TaskbarStyle::DynamicIsland => "Dynamic Island",
+            TaskbarStyle::LiquidGlass => "Liquid Glass",
+            TaskbarStyle::Blend => "Прозрачная",
+        }
+    }
+}
+
+/// Colour of the taskbar charge panel capsule.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarTint {
+    /// Deep black / graphite capsule (as in the Dynamic Island reference).
+    #[default]
+    Black,
+    /// Capsule tinted with the active accent colour.
+    Accent,
+}
+
+impl TaskbarTint {
+    pub const ALL: [TaskbarTint; 2] = [TaskbarTint::Black, TaskbarTint::Accent];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TaskbarTint::Black => "Чёрная",
+            TaskbarTint::Accent => "В цвет акцента",
+        }
+    }
+}
+
 /// How much the tray tooltip shows.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -835,6 +882,12 @@ pub struct Settings {
     pub tray_menu_devices: bool,
     /// Show device icons and percentages in a small panel on the taskbar next to the clock.
     pub taskbar_widget: bool,
+    /// Visual style of the taskbar charge panel (Dynamic Island / Liquid Glass / transparent).
+    pub taskbar_style: TaskbarStyle,
+    /// Capsule colour of the taskbar charge panel (black or accent-tinted).
+    pub taskbar_tint: TaskbarTint,
+    /// Show the green activity LED in the Dynamic Island capsule.
+    pub taskbar_led: bool,
     /// Forecast notifications ("will run out in 30 min", "will be full in 15 min").
     pub forecast_notify: bool,
     /// Quiet hours: suppress notification toasts in the time window below.
@@ -899,6 +952,9 @@ impl Default for Settings {
             tray_menu_refresh: true,
             tray_menu_devices: true,
             taskbar_widget: true,
+            taskbar_style: TaskbarStyle::DynamicIsland,
+            taskbar_tint: TaskbarTint::Black,
+            taskbar_led: true,
             forecast_notify: true,
             quiet_hours: false,
             quiet_start: 23,
@@ -1114,6 +1170,17 @@ mod tests {
         assert_eq!(old.background, Background::Liquid);
         assert_eq!(old.accent, Accent::Ocean);
         assert!(!old.glass);
+        // Taskbar panel defaults to the black Dynamic Island capsule with its green LED.
+        assert_eq!(s.taskbar_style, TaskbarStyle::DynamicIsland);
+        assert_eq!(s.taskbar_tint, TaskbarTint::Black);
+        assert!(s.taskbar_led);
+        assert_eq!(old.taskbar_style, TaskbarStyle::DynamicIsland);
+        let mut island = s.clone();
+        island.taskbar_style = TaskbarStyle::LiquidGlass;
+        island.taskbar_tint = TaskbarTint::Accent;
+        island.taskbar_led = false;
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&island).unwrap()).unwrap();
+        assert_eq!((back.taskbar_style, back.taskbar_tint, back.taskbar_led), (TaskbarStyle::LiquidGlass, TaskbarTint::Accent, false));
         // Serialization keeps the chosen style and background.
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"style\":\"ios27\""), "{json}");

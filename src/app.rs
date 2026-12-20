@@ -908,7 +908,13 @@ impl BatteryHubApp {
         // The glass panel is tinted with the active accent colour (as are the rest of the UI).
         let (c1, c2, _) = theme::vivid_colors(self.state.settings.accent);
         let m = theme::mix(c1, c2, 0.5);
-        crate::win::taskbar::set_data(enabled, items, [m.r(), m.g(), m.b()], self.state.settings.style);
+        let s = &self.state.settings;
+        let options = crate::win::taskbar::TaskbarOptions {
+            style: s.taskbar_style,
+            tint: s.taskbar_tint,
+            led: s.taskbar_led,
+        };
+        crate::win::taskbar::set_data(enabled, items, [m.r(), m.g(), m.b()], options);
     }
 
     /// How long until one of the "updated N ago" labels can change. Used when the window is not
@@ -2367,6 +2373,68 @@ impl BatteryHubApp {
                 .size(12.0)
                 .color(pal.text_muted),
         );
+        ui.add_space(4.0);
+        self.settings_tray_taskbar(ui, pal, out);
+    }
+
+    /// "Трей" tab: charge panel on the taskbar (style, capsule colour, LED indicator).
+    fn settings_tray_taskbar(&mut self, ui: &mut Ui, pal: &Palette, out: &mut SettingsOutcome) {
+        let lang = self.state.settings.language;
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
+        let label_w = 172.0;
+        Self::settings_section(ui, pal, i18n::tr(lang, "Панель задач"));
+        ui.horizontal(|ui| {
+            Self::settings_label(ui, pal, i18n::tr(lang, "Показывать заряд"), label_w);
+            for (on, label) in [(true, i18n::tr(lang, "Вкл")), (false, i18n::tr(lang, "Выкл"))] {
+                if widgets::radio_chip(ui, pal, self.state.settings.taskbar_widget == on, label).clicked()
+                    && self.state.settings.taskbar_widget != on
+                {
+                    self.state.settings.taskbar_widget = on;
+                    out.changed = true;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            Self::settings_label(ui, pal, i18n::tr(lang, "Стиль панели"), label_w);
+            for st in TaskbarStyle::ALL {
+                if widgets::radio_chip(ui, pal, self.state.settings.taskbar_style == st, i18n::tr(lang, st.label())).clicked()
+                    && self.state.settings.taskbar_style != st
+                {
+                    self.state.settings.taskbar_style = st;
+                    out.changed = true;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            Self::settings_label(ui, pal, i18n::tr(lang, "Цвет капсулы"), label_w);
+            for tint in TaskbarTint::ALL {
+                if widgets::radio_chip(ui, pal, self.state.settings.taskbar_tint == tint, i18n::tr(lang, tint.label())).clicked()
+                    && self.state.settings.taskbar_tint != tint
+                {
+                    self.state.settings.taskbar_tint = tint;
+                    out.changed = true;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            Self::settings_label(ui, pal, i18n::tr(lang, "Зелёный индикатор"), label_w);
+            for (on, label) in [(true, i18n::tr(lang, "Вкл")), (false, i18n::tr(lang, "Выкл"))] {
+                if widgets::radio_chip(ui, pal, self.state.settings.taskbar_led == on, label).clicked()
+                    && self.state.settings.taskbar_led != on
+                {
+                    self.state.settings.taskbar_led = on;
+                    out.changed = true;
+                }
+            }
+        });
+        ui.label(
+            RichText::new(i18n::tr(
+                lang,
+                "Заряд устройств рядом с часами; клик по панели открывает Battery Hub. «Dynamic Island» — чёрная капсула с зелёной точкой и молнией зарядки, «Liquid Glass» — стеклянная капсула, «Прозрачная» — без фона в покое.",
+            ))
+            .size(12.0)
+            .color(pal.text_muted),
+        );
     }
 
     /// "Трей" tab: tooltip, click action and context-menu items.
@@ -2436,25 +2504,6 @@ impl BatteryHubApp {
         });
         ui.label(
             RichText::new(i18n::tr(lang, "В меню трея всегда есть «Открыть Battery Hub», «Настройки…» и «Выход»."))
-                .size(12.0)
-                .color(pal.text_muted),
-        );
-
-        ui.add_space(4.0);
-        Self::settings_section(ui, pal, i18n::tr(lang, "Панель задач"));
-        ui.horizontal(|ui| {
-            Self::settings_label(ui, pal, i18n::tr(lang, "Показывать заряд на панели задач"), label_w);
-            for (on, label) in [(true, i18n::tr(lang, "Вкл")), (false, i18n::tr(lang, "Выкл"))] {
-                if widgets::radio_chip(ui, pal, self.state.settings.taskbar_widget == on, label).clicked()
-                    && self.state.settings.taskbar_widget != on
-                {
-                    self.state.settings.taskbar_widget = on;
-                    out.changed = true;
-                }
-            }
-        });
-        ui.label(
-            RichText::new(i18n::tr(lang, "Заряд устройств рядом с часами; клик по панели открывает Battery Hub."))
                 .size(12.0)
                 .color(pal.text_muted),
         );
@@ -5312,21 +5361,45 @@ mod ui_tests {
             click_radio(&mut h, label);
             assert_eq!(h.state().state.settings.tray_click, click);
         }
-        // Tray menu toggles (right column: "Обновить заряд", then "Список устройств").
+        // "Вкл"/"Выкл" pairs in the Tray tab, top-to-bottom:
+        // 0 — charge panel on the taskbar, 1 — green LED,
+        // 2 — tray menu "Обновить заряд", 3 — tray menu device list.
+        // Taskbar panel toggle.
+        assert!(h.state().state.settings.taskbar_widget);
         click_role_ranked(&mut h, Role::RadioButton, "Выкл", 0);
-        assert!(!h.state().state.settings.tray_menu_refresh);
-        click_role_ranked(&mut h, Role::RadioButton, "Вкл", 0);
-        assert!(h.state().state.settings.tray_menu_refresh);
-        click_role_ranked(&mut h, Role::RadioButton, "Выкл", 1);
-        assert!(!h.state().state.settings.tray_menu_devices);
-        click_role_ranked(&mut h, Role::RadioButton, "Вкл", 1);
-        assert!(h.state().state.settings.tray_menu_devices);
-        // Taskbar panel toggle (3rd "Вкл"/"Выкл" pair in the Tray tab).
-        assert!(h.state().state.settings.taskbar_widget);
-        click_role_ranked(&mut h, Role::RadioButton, "Выкл", 2);
         assert!(!h.state().state.settings.taskbar_widget);
-        click_role_ranked(&mut h, Role::RadioButton, "Вкл", 2);
+        click_role_ranked(&mut h, Role::RadioButton, "Вкл", 0);
         assert!(h.state().state.settings.taskbar_widget);
+        // Taskbar panel style: Dynamic Island (default) / Liquid Glass / transparent.
+        assert_eq!(h.state().state.settings.taskbar_style, TaskbarStyle::DynamicIsland);
+        for (st, label) in [
+            (TaskbarStyle::LiquidGlass, "Liquid Glass"),
+            (TaskbarStyle::Blend, "Прозрачная"),
+            (TaskbarStyle::DynamicIsland, "Dynamic Island"),
+        ] {
+            click_radio(&mut h, label);
+            assert_eq!(h.state().state.settings.taskbar_style, st, "стиль панели {label}");
+        }
+        // Capsule colour: black or tinted with the accent.
+        for (tint, label) in [(TaskbarTint::Accent, "В цвет акцента"), (TaskbarTint::Black, "Чёрная")] {
+            click_radio(&mut h, label);
+            assert_eq!(h.state().state.settings.taskbar_tint, tint, "цвет капсулы {label}");
+        }
+        // Green activity LED.
+        assert!(h.state().state.settings.taskbar_led);
+        click_role_ranked(&mut h, Role::RadioButton, "Выкл", 1);
+        assert!(!h.state().state.settings.taskbar_led);
+        click_role_ranked(&mut h, Role::RadioButton, "Вкл", 1);
+        assert!(h.state().state.settings.taskbar_led);
+        // Tray menu toggles: "Обновить заряд", then "Список устройств".
+        click_role_ranked(&mut h, Role::RadioButton, "Выкл", 2);
+        assert!(!h.state().state.settings.tray_menu_refresh);
+        click_role_ranked(&mut h, Role::RadioButton, "Вкл", 2);
+        assert!(h.state().state.settings.tray_menu_refresh);
+        click_role_ranked(&mut h, Role::RadioButton, "Выкл", 3);
+        assert!(!h.state().state.settings.tray_menu_devices);
+        click_role_ranked(&mut h, Role::RadioButton, "Вкл", 3);
+        assert!(h.state().state.settings.tray_menu_devices);
         close_settings(&mut h);
     }
 
