@@ -31,7 +31,7 @@ $uninst = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryHubR
 New-Item -Path $uninst -Force | Out-Null
 Set-ItemProperty -Path $uninst -Name "DisplayName" -Value "Battery Hub"
 Set-ItemProperty -Path $uninst -Name "DisplayVersion" -Value "0.1.0"
-Set-ItemProperty -Path $uninst -Name "Publisher" -Value "Battery Hub RS"
+Set-ItemProperty -Path $uninst -Name "Publisher" -Value "Battery Hub"
 Set-ItemProperty -Path $uninst -Name "DisplayIcon" -Value $exe
 Set-ItemProperty -Path $uninst -Name "InstallLocation" -Value $dir
 Set-ItemProperty -Path $uninst -Name "UninstallString" -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dir\uninstall.ps1`""
